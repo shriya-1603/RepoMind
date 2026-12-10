@@ -759,6 +759,7 @@ class RepositoryArchitectService:
         circular = self._safe_query("""
         MATCH p=(a:File {analysis_id: $analysis_id})-[:FILE_IMPORTS_FILE*2..4]->(a)
         WHERE all(n IN nodes(p) WHERE coalesce(n.category, 'source') = 'source')
+          AND all(r IN relationships(p) WHERE coalesce(r.runtime, true) = true)
         WITH a, LENGTH(p) AS cycle_length, [n IN nodes(p) | n.rel_path] AS cycle
         RETURN a.rel_path AS node, cycle_length, cycle LIMIT 5
         """, {"analysis_id": analysis_id})

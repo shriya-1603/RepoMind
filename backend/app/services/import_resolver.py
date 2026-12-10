@@ -118,28 +118,44 @@ class ImportResolver:
 
     # ── resolution ──────────────────────────────────────────────────────────
 
-    def resolve(self, importer: str, module: str, names: Optional[List[str]] = None) -> List[str]:
-        """Repository files an import refers to (usually 0 or 1)."""
+    def resolve(self, importer: str, module: str, names: Optional[List[str]] = None,
+                aliases: Optional[Dict[str, str]] = None) -> List[str]:
+        """Repository files an import refers to (usually 0 or 1).
+
+        `names` are the local names an import binds; `aliases` maps a local
+        alias back to the imported name (`from . import typing as ft`).
+        """
         importer = (importer or "").replace("\\", "/")
         if not module:
             return []
         lang = _lang_of(importer)
         if lang == "python":
-            hits: List[str] = []
+            aliases = aliases or {}
             hit = self._resolve_python(importer, module)
-            if hit:
-                hits.append(hit)
-            # `from pkg import submodule` also depends on pkg/submodule.py
+            # `from pkg import submodule` depends on pkg/submodule.py
             sep = "" if module.endswith(".") else "."
+            submodules: List[str] = []
+            non_submodule_names = 0
             for name in names or []:
-                if not name or name == "*" or not name.isidentifier():
+                orig = aliases.get(name, name)
+                if not orig or orig == "*" or not orig.isidentifier():
+                    non_submodule_names += 1
                     continue
-                sub = self._resolve_python(importer, f"{module}{sep}{name}")
+                sub = self._resolve_python(importer, f"{module}{sep}{orig}")
                 is_submodule = bool(sub) and (
-                    sub == f"{name}.py" or sub.endswith(f"/{name}.py") or sub.endswith(f"/{name}/__init__.py")
-                )
-                if is_submodule and sub not in hits:
-                    hits.append(sub)
+                    sub == f"{orig}.py" or sub.endswith(f"/{orig}.py") or sub.endswith(f"/{orig}/__init__.py")
+                ) and sub != hit
+                if is_submodule:
+                    if sub not in submodules:
+                        submodules.append(sub)
+                else:
+                    non_submodule_names += 1
+            hits: List[str] = []
+            # The package itself only counts when something is taken from it
+            # (`from . import cli` is a dependency on cli.py, not on __init__.py).
+            if hit and (non_submodule_names or not submodules):
+                hits.append(hit)
+            hits.extend(s for s in submodules if s not in hits)
             return hits
         if lang == "js":
             hit = self._resolve_js(importer, module)
@@ -319,9 +335,16 @@ class ImportResolver:
         hit = self.py_modules.get(module)
         if hit:
             return hit
-        # Script-style import of a sibling module (directory on sys.path)
+        # Script-style import of a sibling module: only a plain script folder is
+        # on sys.path. Inside a package, Python 3 imports are absolute, so
+        # `import typing` in flask/app.py is the standard library, not flask/typing.py.
+        if self._is_package_dir(importer_dir):
+            return None
         parts = (importer_dir.split("/") if importer_dir else []) + module.split(".")
         return self._python_path(parts)
+
+    def _is_package_dir(self, directory: str) -> bool:
+        return (f"{directory}/__init__.py" if directory else "__init__.py") in self.paths
 
     def _python_path(self, parts: List[str]) -> Optional[str]:
         if not parts:

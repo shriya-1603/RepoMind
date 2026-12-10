@@ -314,10 +314,12 @@ class GraphService:
             project=parsed_output.get("project_config") or {},
         )
         file_imports_file_rels = []
+        runtime_by_pair: Dict[Tuple[str, str], bool] = {}
         imports_resolved: List[Tuple[Dict[str, Any], List[str]]] = []
         for imp in imports_list:
             importer = imp.get("file", "")
-            target_paths = resolver.resolve(importer, imp.get("module", ""), imp.get("names") or [])
+            target_paths = resolver.resolve(importer, imp.get("module", ""), imp.get("names") or [],
+                                            aliases=imp.get("aliases") or {})
             imports_resolved.append((imp, target_paths))
             file_id = file_node_ids.get(importer)
             if not file_id:
@@ -325,6 +327,9 @@ class GraphService:
             for target_path in target_paths:
                 target_file_id = file_node_ids.get(target_path)
                 if target_file_id and target_file_id != file_id:
+                    # An edge is a load-time (runtime) dependency if any of its imports is.
+                    pair = (file_id, target_file_id)
+                    runtime_by_pair[pair] = runtime_by_pair.get(pair, False) or bool(imp.get("runtime", True))
                     file_imports_file_rels.append({
                         "source": file_id,
                         "target": target_file_id,
@@ -334,6 +339,8 @@ class GraphService:
                         "resolved": "true",
                         "resolution_method": "local_file"
                     })
+        for rel in file_imports_file_rels:
+            rel["runtime"] = runtime_by_pair.get((rel["source"], rel["target"]), True)
 
         for imp in imports_list:
             file_id = file_node_ids.get(imp.get("file", ""))
@@ -454,9 +461,11 @@ class GraphService:
                         # For module-level imports, bind the module name itself
                         symbol_tables[file_path][module] = target_file_id
                     else:
+                        aliases = imp.get("aliases") or {}
                         for name in names:
-                            if name in symbol_tables[target_path]:
-                                symbol_tables[file_path][name] = symbol_tables[target_path][name]
+                            orig = aliases.get(name, name)
+                            if orig in symbol_tables[target_path]:
+                                symbol_tables[file_path][name] = symbol_tables[target_path][orig]
                             else:
                                 # Map module name/alias to target_file_id
                                 symbol_tables[file_path][name] = target_file_id

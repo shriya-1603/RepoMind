@@ -414,6 +414,8 @@ class ParserService:
             key = (imp.get("type"), imp.get("module"), imp.get("file"))
             if key not in merged:
                 entry = {**imp, "names": list(imp.get("names") or [])}
+                if imp.get("aliases"):
+                    entry["aliases"] = dict(imp["aliases"])
                 merged[key] = entry
                 unique_imports.append(entry)
             else:
@@ -421,6 +423,10 @@ class ParserService:
                 for n in imp.get("names") or []:
                     if n not in names:
                         names.append(n)
+                if imp.get("aliases"):
+                    merged[key].setdefault("aliases", {}).update(imp["aliases"])
+                if imp.get("runtime", True):
+                    merged[key]["runtime"] = True
         result["imports"] = unique_imports
 
         result["summary"] = {

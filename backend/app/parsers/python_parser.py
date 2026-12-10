@@ -234,8 +234,13 @@ class PythonParser:
         
         return classes
 
-    def _extract_imports_simple(self, node, source_code: str) -> List[Dict[str, str]]:
-        """Extract import statements by traversing the AST."""
+    def _extract_imports_simple(self, node, source_code: str, lazy: bool = False) -> List[Dict[str, str]]:
+        """Extract import statements by traversing the AST.
+
+        Imports inside a function body or an `if TYPE_CHECKING:` block are not
+        executed when the module loads, so they are marked runtime=False (they
+        still count as dependencies, but cannot cause an import cycle).
+        """
         imports = []
         
         for child in node.children:
@@ -253,12 +258,12 @@ class PythonParser:
                             continue
                         if " as " in part:
                             module, alias = part.split(" as ", 1)
-                            imports.append({"type": "import", "module": module.strip(), "names": [alias.strip()]})
+                            imports.append({"type": "import", "module": module.strip(), "names": [alias.strip()], "runtime": not lazy})
                         else:
-                            imports.append({"type": "import", "module": part, "names": []})
+                            imports.append({"type": "import", "module": part, "names": [], "runtime": not lazy})
             
             elif child.type == "import_from_statement":
-                import_data = {"type": "from", "module": None, "names": []}
+                import_data = {"type": "from", "module": None, "names": [], "aliases": {}, "runtime": not lazy}
                 child_text = child.text.decode("utf-8")
                 
                 # Parse "from X import Y" statements
@@ -273,8 +278,10 @@ class PythonParser:
                         for name in names.split(","):
                             name = name.strip()
                             if " as " in name:
-                                orig, alias = name.split(" as ")
+                                orig, alias = name.split(" as ", 1)
+                                # Code refers to the alias; resolution needs the original name.
                                 import_data["names"].append(alias.strip())
+                                import_data["aliases"][alias.strip()] = orig.strip()
                             else:
                                 import_data["names"].append(name)
                 
@@ -284,9 +291,17 @@ class PythonParser:
             elif child.child_count:
                 # Imports nested in functions, classes, `if TYPE_CHECKING:` and
                 # try/except blocks are real dependencies too.
-                imports.extend(self._extract_imports_simple(child, source_code))
+                child_lazy = lazy or child.type in ("function_definition", "lambda") or (
+                    child.type == "if_statement" and self._is_type_checking_if(child))
+                imports.extend(self._extract_imports_simple(child, source_code, child_lazy))
         
         return imports
+
+    @staticmethod
+    def _is_type_checking_if(node) -> bool:
+        cond = node.child_by_field_name("condition")
+        text = cond.text.decode("utf-8", "ignore") if cond is not None else ""
+        return "TYPE_CHECKING" in text and "not" not in text.split()
 
     def _extract_inheritance_simple(self, node, source_code: str) -> List[Dict[str, Any]]:
         """Extract class inheritance relationships by traversing the AST."""
