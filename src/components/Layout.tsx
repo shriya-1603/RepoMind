@@ -1,10 +1,14 @@
-import React, { useState, useEffect, useMemo } from 'react';
-import { NavLink, useLocation } from 'react-router-dom';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   LayoutDashboard, GitBranch, Search, Zap, Bot,
-  ChevronLeft, ChevronRight, Settings, Code2, Menu, GitCommit
+  ChevronLeft, ChevronRight, Settings, Menu, GitCommit, LogOut, User as UserIcon, Compass
 } from 'lucide-react';
+import UserAvatar from './UserAvatar';
+import { useAuth } from '../contexts/AuthContext';
+import GuidedTour from './GuidedTour';
+import { setTutorialCompleted } from '../services/authApi';
 import CommandPalette from './CommandPalette';
 import AmbientBackground from './AmbientBackground';
 import { useRepo } from '../contexts/RepoContext';
@@ -14,6 +18,85 @@ import type { RealGraphResponse, RepositoryActivityData } from '../services/repo
 interface LayoutProps {
   children: React.ReactNode;
 }
+
+// ── Account menu (header, top right) ───────────────────────────────────
+
+const AccountMenu: React.FC<{ onStartTour: () => void }> = ({ onStartTour }) => {
+  const { user, loading, logout } = useAuth();
+  const navigate = useNavigate();
+  const location = useLocation();
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => { if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false); };
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false); };
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => { document.removeEventListener('mousedown', onDown); document.removeEventListener('keydown', onKey); };
+  }, [open]);
+
+  if (loading) return <div className="w-7 h-7 rounded-full bg-white/[0.05]" />;
+
+  if (!user) {
+    return (
+      <div className="flex items-center gap-1.5">
+        <Link to="/login" state={{ from: location.pathname }} className="text-xs px-2.5 py-1.5 rounded-lg text-white/70 hover:text-white">
+          Log in
+        </Link>
+        <Link to="/signup" state={{ from: location.pathname }} className="text-xs px-3 py-1.5 rounded-lg font-medium bg-[var(--accent)] text-[#04050A] hover:brightness-110">
+          Sign up
+        </Link>
+      </div>
+    );
+  }
+
+  return (
+    <div className="relative" ref={ref}>
+      <button
+        id="account-menu-btn"
+        data-tour="account-menu"
+        onClick={() => setOpen(o => !o)}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        className="rounded-full hover:ring-2 hover:ring-white/20 transition"
+      >
+        <UserAvatar username={user.username} name={user.name} avatarUrl={user.avatar_url} size={28} />
+      </button>
+      <AnimatePresence>
+        {open && (
+          <motion.div
+            role="menu"
+            initial={{ opacity: 0, y: -4 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -4 }}
+            transition={{ duration: 0.12 }}
+            className="absolute right-0 mt-2 w-56 rounded-xl border border-white/12 py-1.5 z-50 shadow-2xl"
+            style={{ background: 'rgba(10,12,20,0.96)', backdropFilter: 'blur(16px)' }}
+          >
+            <div className="px-3 py-2 border-b border-white/10 mb-1">
+              <p className="text-xs text-white/50">Signed in as</p>
+              <p className="text-sm text-white font-medium truncate">{user.username}</p>
+            </div>
+            <button role="menuitem" onClick={() => { setOpen(false); navigate(`/u/${user.username}`); }}
+              className="w-full flex items-center gap-2 px-3 py-2 text-sm text-white/80 hover:bg-white/[0.06] hover:text-white">
+              <UserIcon size={14} /> Your profile
+            </button>
+            <button role="menuitem" onClick={() => { setOpen(false); onStartTour(); }}
+              className="w-full flex items-center gap-2 px-3 py-2 text-sm text-white/80 hover:bg-white/[0.06] hover:text-white">
+              <Compass size={14} /> Take the tour
+            </button>
+            <button role="menuitem" onClick={() => { setOpen(false); logout(); navigate('/'); }}
+              className="w-full flex items-center gap-2 px-3 py-2 text-sm text-white/80 hover:bg-white/[0.06] hover:text-white">
+              <LogOut size={14} /> Sign out
+            </button>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+};
 
 const navItems = [
   { path: '/dashboard', icon: LayoutDashboard, label: 'Dashboard',       shortcut: '1' },
@@ -231,6 +314,7 @@ const NavItem: React.FC<NavItemProps> = ({
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
       className={({ isActive }) => `sidebar-nav-item ${isActive ? 'active' : ''}`}
+      data-tour={`nav-${path.slice(1)}`}
       title={collapsed && !mobile ? label : undefined}
     >
       <Icon size={15} className="flex-shrink-0" style={{ opacity: 0.75 }} />
@@ -279,6 +363,18 @@ const Layout: React.FC<LayoutProps> = ({ children }) => {
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const { user, setUser } = useAuth();
+  const [tourReplay, setTourReplay] = useState(false);
+  // New accounts see the tour once; afterwards it is only shown on request.
+  const tourOpen = tourReplay || (!!user && user.tutorial_completed === false);
+
+  const closeTour = () => {
+    setTourReplay(false);
+    if (user && !user.tutorial_completed) {
+      setUser({ ...user, tutorial_completed: true });
+      setTutorialCompleted(true).then(setUser).catch(() => { /* retried on next visit */ });
+    }
+  };
   const { repoName, source, analysisId } = useRepo();
   const presenceData = usePresenceData(analysisId);
   const location = useLocation();
@@ -286,6 +382,7 @@ const Layout: React.FC<LayoutProps> = ({ children }) => {
   // Page title derived from route
   const pageTitle = useMemo(() => {
     const match = navItems.find(n => location.pathname.startsWith(n.path));
+    if (location.pathname.startsWith('/u/')) return 'Profile';
     return match?.label ?? 'RepoMind';
   }, [location.pathname]);
 
@@ -321,7 +418,7 @@ const Layout: React.FC<LayoutProps> = ({ children }) => {
       </div>
 
       {/* Repository Presence Layer */}
-      <div className="pt-3">
+      <div className="pt-3" data-tour="repo-presence">
         <RepositoryPresenceLayer
           repoName={repoName}
           source={source}
@@ -418,6 +515,9 @@ const Layout: React.FC<LayoutProps> = ({ children }) => {
         <header
           className="flex items-center justify-between px-4 md:px-5 py-3 flex-shrink-0"
           style={{
+            // Above <main> (z-index 1) so the account dropdown is clickable over page content.
+            position: 'relative',
+            zIndex: 20,
             borderBottom: '1px solid rgba(255,255,255,0.08)',
             background: 'rgba(4,5,10,0.5)',
             backdropFilter: 'blur(12px)',
@@ -458,6 +558,7 @@ const Layout: React.FC<LayoutProps> = ({ children }) => {
             {/* Subtle ⌘K trigger */}
             <button
               id="command-palette-btn"
+              data-tour="command-palette"
               onClick={() => setPaletteOpen(true)}
               className="hidden sm:flex items-center gap-1.5 rounded-lg transition-all"
               style={{
@@ -490,6 +591,8 @@ const Layout: React.FC<LayoutProps> = ({ children }) => {
                 neo4j
               </div>
             )}
+
+            <AccountMenu onStartTour={() => setTourReplay(true)} />
           </div>
         </header>
 
@@ -508,6 +611,7 @@ const Layout: React.FC<LayoutProps> = ({ children }) => {
         </main>
       </div>
       <CommandPalette isOpen={paletteOpen} onClose={() => setPaletteOpen(false)} />
+      <GuidedTour open={tourOpen && !paletteOpen} onClose={closeTour} />
     </div>
   );
 };

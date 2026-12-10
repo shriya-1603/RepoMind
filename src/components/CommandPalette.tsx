@@ -1,8 +1,12 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useNavigate } from 'react-router-dom';
-import { Search, FileCode, Zap, Sparkles, LayoutDashboard, GitBranch, Shield, ArrowRight } from 'lucide-react';
-import { mockFileNodes } from '../data/mockRepositoryData';
+import { Search, FileCode, Zap, Sparkles, LayoutDashboard, GitBranch, Shield, ArrowRight, Braces, Box } from 'lucide-react';
+import { useRepo } from '../contexts/RepoContext';
+import { getGraphReal } from '../services/repoApi';
+import type { RealGraphNode } from '../services/repoApi';
+
+const MAX_SYMBOL_RESULTS = 40;
 
 interface CommandPaletteProps {
   isOpen: boolean;
@@ -12,9 +16,11 @@ interface CommandPaletteProps {
 interface CommandItem {
   id: string;
   title: string;
-  subtitle: string;  category: 'Actions' | 'Files';
+  subtitle: string;
+  category: 'Actions' | 'Files' | 'Functions' | 'Classes';
   icon: React.ComponentType<any>;
-  action: () => void;}
+  action: () => void;
+}
 
 const CommandPalette: React.FC<CommandPaletteProps> = ({ isOpen, onClose }) => {
   const [query, setQuery] = useState('');
@@ -22,6 +28,21 @@ const CommandPalette: React.FC<CommandPaletteProps> = ({ isOpen, onClose }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const navigate = useNavigate();
+  const { analysisId } = useRepo();
+  const [symbols, setSymbols] = useState<RealGraphNode[]>([]);
+
+  // Files, functions and classes of the active repository (the graph request is shared and cached).
+  useEffect(() => {
+    if (!isOpen || !analysisId) return;
+    let cancelled = false;
+    getGraphReal(analysisId)
+      .then(g => {
+        if (cancelled) return;
+        setSymbols(g.nodes.filter(n => n.type === 'file' || n.type === 'function' || n.type === 'class'));
+      })
+      .catch(() => { if (!cancelled) setSymbols([]); });
+    return () => { cancelled = true; };
+  }, [isOpen, analysisId]);
 
   // Reset indices and focus on open
   useEffect(() => {
@@ -50,33 +71,39 @@ const CommandPalette: React.FC<CommandPaletteProps> = ({ isOpen, onClose }) => {
     { id: 'act-dash',   title: 'Jump to Dashboard',         subtitle: 'Overview of repository metrics', category: 'Actions', icon: LayoutDashboard, action: () => { navigate('/dashboard'); onClose(); } },
     { id: 'act-graph',  title: 'Open System Explorer',       subtitle: 'Interactive dependency visualization', category: 'Actions', icon: GitBranch, action: () => { navigate('/graph'); onClose(); } },
     { id: 'act-search', title: 'Start Semantic Search',     subtitle: 'Ask natural language code questions', category: 'Actions', icon: Sparkles, action: () => { navigate('/search'); onClose(); } },
-    { id: 'act-impact', title: 'Simulate API Refactor',     subtitle: 'Impact analysis for api.ts', category: 'Actions', icon: Zap, action: () => { navigate('/impact'); onClose(); } },
+    { id: 'act-impact', title: 'Open Impact Analysis',      subtitle: 'What depends on a file or function', category: 'Actions', icon: Zap, action: () => { navigate('/impact'); onClose(); } },
     { id: 'act-onbd',   title: 'Start AI Onboarding',       subtitle: 'Guided walkthrough of codebase', category: 'Actions', icon: Shield, action: () => { navigate('/onboard'); onClose(); } },
   ];
 
-  const fileItems: CommandItem[] = mockFileNodes.map(node => ({
-    id: `file-${node.id}`,
-    title: node.name,
-    subtitle: node.path,
-    category: 'Files',
-    icon: FileCode,
-    action: () => {
-      navigate(`/graph`); // Jump to graph
-      // Note: in a real app we might pass selected file context
-      onClose();
-    }
-  }));
+  const q = query.trim().toLowerCase();
+  const filteredActions = actions.filter(item =>
+    item.title.toLowerCase().includes(q) || item.subtitle.toLowerCase().includes(q));
 
-  const allItems = [...actions, ...fileItems];
+  // Symbols only once the user types, ranked: exact name, name prefix, name contains, path contains.
+  const symbolItems: CommandItem[] = q.length < 2 ? [] : symbols
+    .map(n => {
+      const name = n.label.split('/').pop()!.toLowerCase();
+      const path = String(n.metadata?.file_path ?? n.metadata?.path ?? n.label).toLowerCase();
+      const rank = name === q ? 0 : name.startsWith(q) ? 1 : name.includes(q) ? 2 : path.includes(q) ? 3 : -1;
+      return { n, rank };
+    })
+    .filter(x => x.rank >= 0)
+    .sort((a, b) => a.rank - b.rank || a.n.label.length - b.n.label.length)
+    .slice(0, MAX_SYMBOL_RESULTS)
+    .map(({ n }) => {
+      const file = String(n.metadata?.file_path ?? n.metadata?.path ?? '');
+      const isFile = n.type === 'file';
+      return {
+        id: n.id,
+        title: isFile ? n.label.split('/').pop()! : n.label,
+        subtitle: isFile ? n.label : `${file}${n.metadata?.line_number ? `:${n.metadata.line_number}` : ''}`,
+        category: isFile ? 'Files' : n.type === 'class' ? 'Classes' : 'Functions',
+        icon: isFile ? FileCode : n.type === 'class' ? Box : Braces,
+        action: () => { navigate(`/graph?node=${encodeURIComponent(n.id)}`); onClose(); },
+      } as CommandItem;
+    });
 
-  // Filter based on input
-  const filtered = allItems.filter(item => {
-    const q = query.toLowerCase();
-    return (
-      item.title.toLowerCase().includes(q) ||
-      item.subtitle.toLowerCase().includes(q)
-    );
-  });
+  const filtered = [...filteredActions, ...symbolItems];
 
   // Handle keyboard interaction
   useEffect(() => {
@@ -151,7 +178,7 @@ const CommandPalette: React.FC<CommandPaletteProps> = ({ isOpen, onClose }) => {
                   setQuery(e.target.value);
                   setSelectedIndex(0);
                 }}
-                placeholder="Search files or actions... (Up/Down to navigate)"
+                placeholder="Search files, functions, classes or actions…"
                 className="flex-1 bg-transparent text-sm text-slate-200 placeholder-slate-600 focus:outline-none"
               />
               <span className="text-[10px] bg-white/5 border border-white/10 text-slate-500 rounded px-1.5 py-0.5 font-mono">

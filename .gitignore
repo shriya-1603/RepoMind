@@ -29,3 +29,19 @@ venv/
 node_modules/
 dist/
 .DS_Store
+
+# RepoMind user accounts (local data, secrets)
+backend/storage/users.db*
+backend/storage/avatars/
+backend/storage/.jwt_secret
+backend/storage/facts_cache/
+backend/storage/graph_cache/
+
+# Python bytecode and caches
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Local secrets (e.g. ANTHROPIC_API_KEY) and per-analysis runtime data
+backend/.env
+backend/.repomind/

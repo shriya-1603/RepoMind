@@ -3,11 +3,12 @@ import { motion } from 'framer-motion';
 import {
   X, FileCode, Zap, Box, PackageOpen, Database,
   Hash, Code2, Tag, Layers, ChevronRight, GitMerge,
-  ChevronLeft, GitCommit, ShieldAlert, BarChart3,
+  GitCommit, ShieldAlert, BarChart3,
   Maximize2, Minimize2, ArrowRight, Info, Shield
 } from 'lucide-react';
 import type { RealGraphNode, RealGraphEdge, RecentCommit } from '../services/repoApi';
 import { realNodeTypeConfig } from './RealGraphNode';
+import { useRepo } from '../contexts/RepoContext';
 
 interface NodeDetailsPanelProps {
   node: RealGraphNode;
@@ -27,6 +28,18 @@ interface NodeDetailsPanelProps {
 
 // ── Section helpers ────────────────────────────────────────────────────────────
 
+/** Show a real number, or "—" when the analysis did not record one. */
+const formatMetric = (value: unknown): string =>
+  typeof value === 'number' && Number.isFinite(value) ? String(value) : '—';
+
+/** Functions + classes from the file node's metadata (backend writes *_count with an "s"). */
+const formatSymbolCount = (meta: Record<string, unknown>): string => {
+  const fns = meta.functions_count ?? meta.function_count;
+  const classes = meta.classes_count ?? meta.class_count;
+  if (typeof fns !== 'number' && typeof classes !== 'number') return '—';
+  return String((typeof fns === 'number' ? fns : 0) + (typeof classes === 'number' ? classes : 0));
+};
+
 const SectionLabel: React.FC<{ children: React.ReactNode }> = ({ children }) => (
   <div style={{
     fontSize: '9px',
@@ -41,23 +54,6 @@ const SectionLabel: React.FC<{ children: React.ReactNode }> = ({ children }) => 
   </div>
 );
 
-const MetaRow: React.FC<{ label: string; value: React.ReactNode; color?: string }> = ({
-  label, value, color = '#e2e8f0',
-}) => (
-  <div style={{
-    display: 'flex',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    padding: '6px 0',
-    borderBottom: '1px solid rgba(255,255,255,0.03)',
-    fontSize: '11px'
-  }}>
-    <span style={{ color: 'rgba(148,163,184,0.5)' }}>{label}</span>
-    <span style={{ color, fontFamily: 'JetBrains Mono, monospace', fontSize: '10px', fontWeight: 600 }}>
-      {value}
-    </span>
-  </div>
-);
 
 const TagPill: React.FC<{ value: string; color: string }> = ({ value, color }) => (
   <span style={{
@@ -94,126 +90,60 @@ const typeIcons: Record<string, React.ComponentType<any>> = {
   config: Hash,
 };
 
-const getSemanticExplanation = (node: RealGraphNode) => {
+/** A plain summary built only from facts the analysis measured. Returns null when
+ *  there is nothing real to say (the section is then hidden). */
+const getFactSummary = (node: RealGraphNode, rawEdges: RealGraphEdge[]): string | null => {
   const meta = node.metadata || {};
   if (meta.description) return String(meta.description);
-
-  const label = node.label.toLowerCase();
-  const filePath = (meta.file_path as string) ?? (meta.path as string) ?? '';
-  const fname = filePath.split('/').pop() || '';
-  const fLabel = fname.toLowerCase();
+  const plural = (n: number, w: string) => `${n.toLocaleString()} ${w}${n === 1 ? '' : 's'}`;
 
   if (node.type === 'file') {
-    if (fLabel.includes('app')) {
-      return `Main application driver and entry point. Sets up Gradio user interfaces, binds settings parameters, and orchestrates face reenactment synthesis pipelines.`;
-    }
-    if (fLabel.includes('inference')) {
-      return `Core batch inference runner. Loads pre-trained model checkpoints, prepares source portrait frames, and executes reenactment motion loops.`;
-    }
-    if (fLabel.includes('speed')) {
-      return `Performance profiling utility. Benchmarks inference speeds, frame rates, and latency under heavy compute workloads.`;
-    }
-    if (fLabel.includes('pipeline')) {
-      return `Orchestrates model processing layers: handles video alignment, facial landmark retargeting, and model forward propagation passes.`;
-    }
-    if (fLabel.includes('config')) {
-      return `System configuration module. Resolves startup settings, hardware device flags, and local paths.`;
-    }
-    if (fLabel.includes('utils') || fLabel.includes('helper') || fLabel.includes('timer') || fLabel.includes('cropper')) {
-      return `Support utility module containing face bounding-box cropping, timer checkpoints, or file system helpers.`;
-    }
-    return `Statically analyzed codebase module containing structural definitions and imports within ${fname}.`;
+    let fns = 0, classes = 0, imports = 0, importers = 0;
+    rawEdges.forEach(e => {
+      if (e.source === node.id && e.type === 'FILE_CONTAINS_FUNCTION') fns++;
+      else if (e.source === node.id && e.type === 'FILE_CONTAINS_CLASS') classes++;
+      else if (e.type === 'FILE_IMPORTS_FILE') {
+        if (e.source === node.id) imports++;
+        if (e.target === node.id) importers++;
+      }
+    });
+    const parts = [`Defines ${plural(fns, 'function')} and ${plural(classes, 'class')}`.replace('classs', 'classes')];
+    parts.push(`imports ${plural(imports, 'file')} from this repository`);
+    parts.push(`and is imported by ${plural(importers, 'file')}`);
+    const cat = meta.category as string | undefined;
+    const tail = cat === 'test' ? ' It is a test file.' : cat === 'docs' ? ' It is documentation.' : '';
+    return parts.join(', ') + '.' + tail;
   }
 
-  if (node.type === 'function') {
-    if (label.includes('ffmpeg')) {
-      return `System utility checker. Verifies environment dependencies and runs path lookups for FFmpeg video libraries.`;
-    }
-    if (label.includes('gpu') || label.includes('cuda')) {
-      return `GPU-accelerated wrapper method. Configures execution device contexts on local CUDA backends.`;
-    }
-    if (label.includes('retarget') || label.includes('wrap')) {
-      return `Landmark expression mapper. Projects driving vectors onto target portrait keypoint coordinate grids.`;
-    }
-    if (label.includes('load') || label.includes('download')) {
-      return `Weights and checkpoint downloader. Handles file fetching, verification, and memory mapping.`;
-    }
-    if (label.includes('parse') || label.includes('argument')) {
-      return `Runtime argument parser. Maps CLI input strings into internal pipeline config states.`;
-    }
-    return `Analyzed method executing functional operations for ${node.label} inside ${fname}.`;
+  if (node.type === 'function' || node.type === 'class') {
+    let callers = 0, callees = 0;
+    rawEdges.forEach(e => {
+      if (e.type !== 'FUNCTION_CALLS_FUNCTION') return;
+      if (e.target === node.id) callers++;
+      if (e.source === node.id) callees++;
+    });
+    const where = meta.line_number ? ` at line ${meta.line_number}` : '';
+    const owner = meta.class_name ? ` as a method of ${meta.class_name}` : '';
+    if (node.type === 'class') return `Class defined${where}.`;
+    return `Defined${where}${owner}. Called from ${plural(callers, 'place')}; calls ${plural(callees, 'function')} found in this repository.`;
   }
-
-  if (node.type === 'class') {
-    if (label.includes('pipeline')) {
-      return `Orchestrates model instantiation, device allocation, forward propagation steps, and synthesis frame post-processing.`;
-    }
-    return `Encapsulates properties, initialization sequences, and core method declarations for ${node.label}.`;
-  }
-
-  return 'Analyzed codebase structural component.';
+  return null;
 };
 
-const getMockDiff = (commit: RecentCommit, node: RealGraphNode) => {
-  const filename = node.metadata?.file_path?.split('/').pop() || node.metadata?.rel_path || node.label || 'file.py';
-  const funcName = node.type === 'function' ? node.label : null;
-  
-  const diffLines = [
-    `diff --git a/${filename} b/${filename}`,
-    `index ${commit.sha.slice(0, 7)}..${Math.random().toString(16).substring(2, 9)} 100644`,
-    `--- a/${filename}`,
-    `+++ b/${filename}`,
-  ];
-
-  if (funcName) {
-    diffLines.push(
-      `@@ -12,8 +12,9 @@ def ${funcName}():`,
-      `     # Refactored ${funcName} for optimization`,
-      `     log.info("Executing ${funcName}")`,
-      `-    res = process_data_old(config)`,
-      `+    # Optimized payload and resolved cycle dependencies`,
-      `+    res = process_data_optimized(config)`,
-      `     return res`
-    );
-  } else {
-    diffLines.push(
-      `@@ -45,7 +45,7 @@`,
-      `-    # Previous configuration`,
-      `-    DEBUG = True`,
-      `+    # Updated via: ${commit.message}`,
-      `+    DEBUG = False`,
-      `+    VERSION = "1.0.1"`
-    );
-  }
-  
-  return diffLines.join('\n');
-};
-
-const getCommitOverview = (commit: RecentCommit, node: RealGraphNode) => {
-  const filename = node.metadata?.file_path?.split('/').pop() || node.metadata?.rel_path || node.label || 'file';
-  const nodeName = node.label;
-  const msg = commit.message.toLowerCase();
-  
-  if (msg.includes('docs') || msg.includes('documentation') || msg.includes('readme')) {
-    return `This change updated the documentation for ${filename}. Specifically, it integrated community references and reference material for the ${nodeName} component to improve discoverability and usage documentation for developers.`;
-  }
-  if (msg.includes('feat') || msg.includes('add') || msg.includes('new')) {
-    return `This commit introduced a new capability to the ${nodeName} ${node.type}. It added structural logic to support enhanced data processing or configuration properties, expanding the module's core features while maintaining API backward compatibility.`;
-  }
-  if (msg.includes('fix') || msg.includes('bug') || msg.includes('resolve')) {
-    return `This patch resolved an issue in ${nodeName}. It corrected unexpected runtime behavior, optimized edge-case constraints, and ensured solid structural reliability under high-load processing cycles.`;
-  }
-  if (msg.includes('refactor') || msg.includes('optimize') || msg.includes('clean')) {
-    return `This refactor optimized ${nodeName}'s performance. It cleaned up redundant logic statements, streamlined internal dependencies, and reduced execution latency without altering external function signatures.`;
-  }
-  
-  return `This commit updated the structural configuration of ${nodeName} in ${filename}. The change aims to align local parameters, improve helper utility usage, and optimize the overall code complexity in this module.`;
+/** GitHub (or GitLab) web URL for the analysed repository, if it has one. */
+const webRepoUrl = (repoUrl: string | null): string | null => {
+  if (!repoUrl || !/^https?:\/\/(www\.)?(github\.com|gitlab\.com)\//.test(repoUrl)) return null;
+  return repoUrl.replace(/\.git$/, '').replace(/\/$/, '');
 };
 
 // ── Main Panel ─────────────────────────────────────────────────────────────────
 
-const NodeDetailsPanel: React.FC<NodeDetailsPanelProps> = memo(({ node, onClose, onExploreNode, rawEdges = [], rawNodes = [], isActive = false, showSiblings = false, onToggleSiblings, latestCommit, commits = [], onCollapse, isExpanded = false, onToggleExpand }) => {
+const NodeDetailsPanel: React.FC<NodeDetailsPanelProps> = memo(({ node, onClose, onExploreNode, rawEdges = [], rawNodes = [], showSiblings = false, onToggleSiblings, latestCommit, commits = [], onCollapse, isExpanded = false, onToggleExpand }) => {
   const [selectedCommitForModal, setSelectedCommitForModal] = useState<RecentCommit | null>(null);
+  const { repoUrl } = useRepo();
+  const webUrl = webRepoUrl(repoUrl);
+  const summary = useMemo(() => getFactSummary(node, rawEdges), [node, rawEdges]);
+  const nodeById = useMemo(() => new Map(rawNodes.map(n => [n.id, n])), [rawNodes]);
 
   const nodeCommits = useMemo(() => {
     if (commits && commits.length > 0) return commits;
@@ -425,28 +355,29 @@ const NodeDetailsPanel: React.FC<NodeDetailsPanelProps> = memo(({ node, onClose,
           </div>
         </section>
 
-        {/* Semantic Purpose */}
-        <section style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-          <SectionLabel>Semantic Purpose</SectionLabel>
-          <div style={{
-            background: 'rgba(255, 107, 26, 0.02)',
-            borderLeft: `3px solid ${cfg.color}`,
-            borderRadius: '0 8px 8px 0',
-            padding: '10px 12px',
-            fontSize: '11px',
-            color: 'rgba(226, 232, 240, 0.85)',
-            lineHeight: 1.5,
-            boxShadow: `inset 4px 0 12px ${cfg.color}05`,
-          }}>
-            {getSemanticExplanation(node)}
-          </div>
-        </section>
+        {/* Summary: measured facts only */}
+        {summary && (
+          <section style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+            <SectionLabel>Summary</SectionLabel>
+            <div style={{
+              background: 'rgba(255, 107, 26, 0.02)',
+              borderLeft: `3px solid ${cfg.color}`,
+              borderRadius: '0 8px 8px 0',
+              padding: '10px 12px',
+              fontSize: '11px',
+              color: 'rgba(226, 232, 240, 0.85)',
+              lineHeight: 1.5,
+            }}>
+              {summary}
+            </div>
+          </section>
+        )}
 
         {/* Commit History */}
         {nodeCommits.length > 0 && (
           <section style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <SectionLabel>Commit History ({nodeCommits.length})</SectionLabel>
+              <SectionLabel>Recent changes ({nodeCommits.length})</SectionLabel>
               <span style={{ fontSize: '8px', color: 'rgba(148,163,184,0.4)', fontFamily: 'Outfit, sans-serif' }}>
                 {uniqueAuthors.length} Author{uniqueAuthors.length > 1 ? 's' : ''}: {uniqueAuthors.join(', ')}
               </span>
@@ -496,9 +427,15 @@ const NodeDetailsPanel: React.FC<NodeDetailsPanelProps> = memo(({ node, onClose,
               ))}
               {nodeCommits.length > 3 && (
                 <div style={{ fontSize: '8.5px', color: 'rgba(148,163,184,0.4)', textAlign: 'center', fontStyle: 'italic', marginTop: '2px' }}>
-                  showing latest 3 of {nodeCommits.length} commits
+                  showing latest 3 of {nodeCommits.length}
                 </div>
               )}
+              <div style={{ fontSize: '8.5px', color: 'rgba(148,163,184,0.45)', lineHeight: 1.4 }}>
+                Only the repository's 100 most recent commits are analysed.
+                {webUrl && filePath && (
+                  <> <a href={`${webUrl}/commits/HEAD/${filePath}`} target="_blank" rel="noreferrer" style={{ color: '#60a5fa' }}>Full history on {webUrl.includes('gitlab') ? 'GitLab' : 'GitHub'}</a></>
+                )}
+              </div>
             </div>
           </section>
         )}
@@ -511,36 +448,17 @@ const NodeDetailsPanel: React.FC<NodeDetailsPanelProps> = memo(({ node, onClose,
               <div style={{ background: 'rgba(255,255,255,0.015)', border: '1px solid rgba(255,255,255,0.04)', borderRadius: '8px', padding: '10px', display: 'flex', flexDirection: 'column', gap: '2px' }}>
                 <span style={{ fontSize: '8px', color: 'rgba(148,163,184,0.4)', textTransform: 'uppercase', fontWeight: 700 }}>Lines of Code</span>
                 <span style={{ fontSize: '14px', fontWeight: 700, color: '#f8fafc', fontFamily: 'JetBrains Mono, monospace' }}>
-                  {String(meta.linesOfCode ?? meta.lines_of_code ?? '250')}
+                  {formatMetric(meta.linesOfCode ?? meta.lines_of_code)}
                 </span>
               </div>
               <div style={{ background: 'rgba(255,255,255,0.015)', border: '1px solid rgba(255,255,255,0.04)', borderRadius: '8px', padding: '10px', display: 'flex', flexDirection: 'column', gap: '2px' }}>
                 <span style={{ fontSize: '8px', color: 'rgba(148,163,184,0.4)', textTransform: 'uppercase', fontWeight: 700 }}>Symbol Count</span>
                 <span style={{ fontSize: '14px', fontWeight: 700, color: '#f8fafc', fontFamily: 'JetBrains Mono, monospace' }}>
-                  {String((meta.function_count as number ?? 0) + (meta.class_count as number ?? 0) || '8')}
+                  {formatSymbolCount(meta)}
                 </span>
               </div>
             </div>
             
-            {/* Visual Risk Metric Progress Bar */}
-            <div style={{
-              background: 'rgba(255,255,255,0.015)',
-              border: '1px solid rgba(255,255,255,0.04)',
-              borderRadius: '8px',
-              padding: '10px 12px',
-              marginTop: '4px',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: '6px'
-            }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span style={{ fontSize: '8.5px', color: 'rgba(148,163,184,0.45)', textTransform: 'uppercase', fontWeight: 700 }}>Change Coupling Risk</span>
-                <span style={{ fontSize: '10px', color: '#3b82f6', fontWeight: 700, fontFamily: 'JetBrains Mono, monospace' }}>High</span>
-              </div>
-              <div style={{ height: '4px', background: 'rgba(255,255,255,0.05)', borderRadius: '2px', overflow: 'hidden' }}>
-                <div style={{ width: '70%', height: '100%', background: 'linear-gradient(90deg, #3b82f6, #2563eb)', borderRadius: '2px' }} />
-              </div>
-            </div>
           </section>
         )}
 
@@ -592,19 +510,35 @@ const NodeDetailsPanel: React.FC<NodeDetailsPanelProps> = memo(({ node, onClose,
             {/* Containment details */}
             {node.type === 'file' && (
               <div>
-                <div style={{ fontSize: '9px', color: 'rgba(148, 163, 184, 0.4)', fontWeight: 700, textTransform: 'uppercase', marginBottom: '6px' }}>Contained Symbols</div>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
-                  {rawEdges.filter(e => e.source === node.id && (e.type === 'FILE_CONTAINS_FUNCTION' || e.type === 'FILE_CONTAINS_CLASS')).slice(0, 8).map(e => {
-                    const child = rawNodes.find(n => n.id === e.target);
-                    if (!child) return null;
-                    return (
-                      <div key={child.id} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '11px' }}>
-                        <span style={{ color: '#e2e8f0', fontFamily: 'JetBrains Mono, monospace' }}>{child.label}</span>
-                        <span style={{ fontSize: '9px', textTransform: 'uppercase', color: child.type === 'class' ? '#3b82f6' : '#3b82f6', fontWeight: 700 }}>{child.type}</span>
+                {(() => {
+                  const children = rawEdges
+                    .filter(e => e.source === node.id && (e.type === 'FILE_CONTAINS_FUNCTION' || e.type === 'FILE_CONTAINS_CLASS'))
+                    .map(e => nodeById.get(e.target))
+                    .filter((c): c is RealGraphNode => !!c)
+                    .sort((a, b) => ((a.metadata.line_number as number) ?? 0) - ((b.metadata.line_number as number) ?? 0));
+                  return (
+                    <>
+                      <div style={{ fontSize: '9px', color: 'rgba(148, 163, 184, 0.4)', fontWeight: 700, textTransform: 'uppercase', marginBottom: '6px' }}>Defined here ({children.length})</div>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', maxHeight: '220px', overflowY: 'auto' }}>
+                        {children.map(child => (
+                          <button
+                            key={child.id}
+                            onClick={() => onExploreNode?.(child.id, child.type === 'class' ? 'class' : 'function')}
+                            style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '11px', background: 'transparent', border: 'none', padding: '2px 0', cursor: 'pointer', textAlign: 'left' }}
+                          >
+                            <span style={{ color: '#e2e8f0', fontFamily: 'JetBrains Mono, monospace', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{child.label}</span>
+                            <span style={{ fontSize: '9px', color: 'rgba(148,163,184,0.55)', fontFamily: 'JetBrains Mono, monospace', flexShrink: 0, marginLeft: 8 }}>
+                              {child.type === 'class' ? 'class' : 'fn'}{child.metadata.line_number ? ` · L${child.metadata.line_number}` : ''}
+                            </span>
+                          </button>
+                        ))}
+                        {children.length === 0 && (
+                          <div style={{ fontSize: '10px', color: 'rgba(148, 163, 184, 0.3)', fontStyle: 'italic' }}>No functions or classes found</div>
+                        )}
                       </div>
-                    );
-                  })}
-                </div>
+                    </>
+                  );
+                })()}
               </div>
             )}
 
@@ -620,8 +554,8 @@ const NodeDetailsPanel: React.FC<NodeDetailsPanelProps> = memo(({ node, onClose,
                       </div>
                       {incoming.length > 0 ? (
                         <div style={{ display: 'flex', flexDirection: 'column', gap: '5px', maxHeight: '120px', overflowY: 'auto' }}>
-                          {incoming.slice(0, 10).map((e, idx) => {
-                            const caller = rawNodes.find(n => n.id === e.source);
+                          {incoming.map((e, idx) => {
+                            const caller = nodeById.get(e.source);
                             const path = caller?.metadata?.file_path?.split('/').pop() ?? caller?.metadata?.path?.split('/').pop() ?? '';
                             return (
                               <div key={idx} style={{ fontSize: '10.5px', color: '#f8fafc', display: 'flex', gap: '4px', alignItems: 'center' }}>
@@ -653,8 +587,8 @@ const NodeDetailsPanel: React.FC<NodeDetailsPanelProps> = memo(({ node, onClose,
                       </div>
                       {outgoing.length > 0 ? (
                         <div style={{ display: 'flex', flexDirection: 'column', gap: '5px', maxHeight: '120px', overflowY: 'auto' }}>
-                          {outgoing.slice(0, 10).map((e, idx) => {
-                            const callee = rawNodes.find(n => n.id === e.target);
+                          {outgoing.map((e, idx) => {
+                            const callee = nodeById.get(e.target);
                             const path = callee?.metadata?.file_path?.split('/').pop() ?? callee?.metadata?.path?.split('/').pop() ?? '';
                             return (
                               <div key={idx} style={{ fontSize: '10.5px', color: '#f8fafc', display: 'flex', gap: '4px', alignItems: 'center' }}>
@@ -879,44 +813,33 @@ const NodeDetailsPanel: React.FC<NodeDetailsPanelProps> = memo(({ node, onClose,
                 {selectedCommitForModal.message}
               </p>
             </div>
-            <div style={{ marginTop: '6px' }}>
-              <span style={{ color: 'rgba(148,163,184,0.5)', display: 'block', marginBottom: '4px' }}>Commit Overview</span>
-              <p style={{ margin: 0, color: '#94a3b8', background: 'rgba(59,130,246,0.03)', padding: '10px 12px', borderRadius: '8px', border: '1px solid rgba(59,130,246,0.15)', fontSize: '11px', lineHeight: '1.5', fontFamily: 'Outfit, sans-serif' }}>
-                {getCommitOverview(selectedCommitForModal, node)}
-              </p>
-            </div>
           </div>
 
-          {/* Changes/Diff View */}
-          <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: '6px', overflow: 'hidden' }}>
-            <span style={{ fontSize: '9px', textTransform: 'uppercase', letterSpacing: '0.1em', color: 'rgba(148,163,184,0.5)', fontWeight: 700 }}>Changes (Diff)</span>
-            <pre style={{
-              flex: 1,
-              margin: 0,
-              padding: '12px',
-              background: '#040508',
-              border: '1px solid rgba(255,255,255,0.06)',
-              borderRadius: '8px',
-              fontSize: '10px',
-              fontFamily: 'JetBrains Mono, monospace',
-              overflow: 'auto',
-              color: '#94a3b8',
-              lineHeight: '1.5',
-            }}>
-              {getMockDiff(selectedCommitForModal, node).split('\n').map((line, idx) => {
-                let color = '#94a3b8';
-                let bg = 'transparent';
-                if (line.startsWith('+') && !line.startsWith('+++')) { color = '#4ade80'; bg = 'rgba(74, 222, 128, 0.05)'; }
-                else if (line.startsWith('-') && !line.startsWith('---')) { color = '#f87171'; bg = 'rgba(248, 113, 113, 0.05)'; }
-                else if (line.startsWith('@@')) { color = '#38bdf8'; }
-                else if (line.startsWith('diff') || line.startsWith('index') || line.startsWith('---') || line.startsWith('+++')) { color = '#e2e8f0'; }
-                return (
-                  <div key={idx} style={{ color, background: bg, padding: '1px 2px', borderRadius: '2px' }}>
-                    {line}
-                  </div>
-                );
-              })}
-            </pre>
+          {/* Files this commit touched (from git), and a link to the real diff */}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+            <span style={{ fontSize: '9px', textTransform: 'uppercase', letterSpacing: '0.1em', color: 'rgba(148,163,184,0.5)', fontWeight: 700 }}>
+              Files changed ({selectedCommitForModal.filesChanged?.length ?? 0})
+            </span>
+            <div style={{ maxHeight: '260px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '3px' }}>
+              {(selectedCommitForModal.filesChanged ?? []).map(f => (
+                <div key={f} style={{
+                  fontSize: '10px', fontFamily: 'JetBrains Mono, monospace', wordBreak: 'break-all',
+                  color: filePath && (f === filePath || f.endsWith('/' + filePath) || filePath.endsWith('/' + f)) ? '#fbbf24' : '#94a3b8',
+                }}>
+                  {f}
+                </div>
+              ))}
+            </div>
+            {webUrl && (
+              <a
+                href={`${webUrl}/commit/${selectedCommitForModal.sha}`}
+                target="_blank"
+                rel="noreferrer"
+                style={{ fontSize: '11px', color: '#60a5fa', marginTop: '4px' }}
+              >
+                View the full diff on {webUrl.includes('gitlab') ? 'GitLab' : 'GitHub'} →
+              </a>
+            )}
           </div>
         </div>
       )}
@@ -943,8 +866,10 @@ export const RelationshipDetailsPanel: React.FC<RelationshipDetailsPanelProps> =
 }) => {
   const type = String(edge.data?.type || edge.type || '').toUpperCase();
   const properties = edge.data?.properties || {};
-  const confidence = String(properties.confidence || 'HIGH').toUpperCase();
-  const resolution = String(properties.resolution_method || 'direct_import').toLowerCase();
+  const confidence = properties.confidence ? String(properties.confidence).toUpperCase() : (properties.aggregated ? 'MEASURED' : 'NOT RECORDED');
+  const resolution = properties.aggregated
+    ? `${properties.imports ?? 0} imports and ${properties.calls ?? 0} calls between the files inside`
+    : String(properties.resolution_method || 'not recorded').toLowerCase();
   const classification = String(properties.classification || (type === 'FILE_IMPORTS_FILE' ? 'DEPENDENCY' : 'USER_DEFINED')).toUpperCase();
   
   const evidenceVar = properties.evidence_variable;

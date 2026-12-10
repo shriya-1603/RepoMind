@@ -152,18 +152,28 @@ export interface LegacySemanticSearchResponse {
 }
 
 export interface SemanticSearchResult {
+  id?: string;
   type: 'function' | 'class' | 'file' | 'import' | string;
   name: string;
   filePath: string;
   lineNumber: number | null;
+  lineStart?: number | null;
+  lineEnd?: number | null;
   score: number;
+  snippet?: string | null;
   reason: string;
+  metadata?: Record<string, unknown>;
 }
 
 export interface SemanticSearchResponse {
   source: 'neo4j' | 'mock';
   query: string;
+  analysis_id?: string;
+  intent?: string;
+  synthesis?: string;
   results: SemanticSearchResult[];
+  latency_ms?: number;
+  error?: string | null;
 }
 
 export interface ImpactDependencyNode {
@@ -336,6 +346,23 @@ export interface RepositoryIntelligence {
   domain: DomainDetectionV2;              // carries confidence
   observations: IntelligenceItem[];       // no per-item confidence
   closingSentence: string;
+  healthScore?: number;
+  healthBreakdown?: { label: string; penalty: number; color: string }[];
+}
+
+export interface AnalysisCoverage {
+  totalFilesFound?: number;
+  sourceFilesFound: number;
+  filesAnalyzed: number;
+  sourceFilesAnalyzed?: number;
+  testFilesAnalyzed?: number;
+  docsFilesAnalyzed?: number;
+  failedFiles?: number;
+  unsupportedCodeFiles?: Record<string, number>;
+  excludedTestsAndDocs: number;
+  skippedOverLimit: number;
+  fileLimit: number;
+  includeTestsAndDocs: boolean;
 }
 
 export interface RepositorySummaryRealData {
@@ -355,6 +382,8 @@ export interface RepositorySummaryRealData {
   aiSummary: string;
   // v2 Repository Intelligence
   repositoryIntelligence?: RepositoryIntelligence;
+  /** Share of the repository's source files the analysis covered (absent for older analyses). */
+  coverage?: AnalysisCoverage | null;
 }
 
 
@@ -388,21 +417,40 @@ export const getAnalysisStatus = async (analysisId: string) => {
   return apiFetch<AnalysisStatus>(`/analysis-status/${analysisId}`);
 };
 
-export const getRepoSummary = async (analysisId: string) => {
-  return apiFetch<RepoSummary>(`/repo-summary/${analysisId}`);
+
+
+// The sidebar, dashboard and explorer all ask for the same graph, which can be
+// tens of MB on large repositories. Share one request per analysis, and keep
+// the last few results so switching pages does not download it again.
+const GRAPH_CACHE_LIMIT = 3;
+const graphRequests = new Map<string, Promise<RealGraphResponse>>();
+
+export const getGraphReal = (analysisId: string): Promise<RealGraphResponse> => {
+  const cached = graphRequests.get(analysisId);
+  if (cached) {
+    // Refresh recency
+    graphRequests.delete(analysisId);
+    graphRequests.set(analysisId, cached);
+    return cached;
+  }
+  const request = apiFetch<RealGraphResponse>(`/graph-real/${analysisId}`).catch(err => {
+    graphRequests.delete(analysisId); // let a later call retry
+    throw err;
+  });
+  graphRequests.set(analysisId, request);
+  while (graphRequests.size > GRAPH_CACHE_LIMIT) {
+    const oldest = graphRequests.keys().next().value as string;
+    graphRequests.delete(oldest);
+  }
+  return request;
 };
 
-export const getGraph = async (analysisId: string) => {
-  return apiFetch<GraphResponse>(`/graph/${analysisId}`);
+/** Forget a cached graph, e.g. after re-analyzing. */
+export const invalidateGraphReal = (analysisId?: string) => {
+  if (analysisId) graphRequests.delete(analysisId);
+  else graphRequests.clear();
 };
 
-export const getGraphReal = async (analysisId: string) => {
-  return apiFetch<RealGraphResponse>(`/graph-real/${analysisId}`);
-};
-
-export const getImpactAnalysis = async (analysisId: string) => {
-  return apiFetch<ImpactAnalysis>(`/impact-analysis/${analysisId}`);
-};
 
 export const getImpactAnalysisReal = async (analysisId: string, target: string) => {
   return apiFetch<ImpactAnalysisRealData>(
@@ -410,12 +458,6 @@ export const getImpactAnalysisReal = async (analysisId: string, target: string) 
   );
 };
 
-export const runChangeSimulation = async (analysisId: string, target: string) => {
-  return apiFetch<ChangeSimulationResponse>(`/change-simulation/${analysisId}`, {
-    method: 'POST',
-    body: JSON.stringify({ target }),
-  });
-};
 
 export const runChangeSimulationReal = async (analysisId: string, target: string) => {
   return apiFetch<ChangeSimulationRealResponse>(`/change-simulation-real/${analysisId}`, {
@@ -424,9 +466,6 @@ export const runChangeSimulationReal = async (analysisId: string, target: string
   });
 };
 
-export const searchSemantic = async (analysisId: string, query: string) => {
-  return apiFetch<LegacySemanticSearchResponse>(`/semantic-search/${analysisId}?query=${encodeURIComponent(query)}`);
-};
 
 export const getSemanticSearchReal = async (analysisId: string, query: string) => {
   return apiFetch<SemanticSearchResponse>(`/semantic-search-real/${analysisId}?query=${encodeURIComponent(query)}`);
@@ -449,20 +488,8 @@ export interface RepositoryMetadata {
   total_lines: number;
 }
 
-export const importRepository = async (url: string, branch?: string) => {
-  return apiFetch<RepositoryMetadata>('/repositories/import', {
-    method: 'POST',
-    body: JSON.stringify({ url, branch }),
-  });
-};
 
-export const getRepositories = async () => {
-  return apiFetch<{ repositories: RepositoryMetadata[] }>('/repositories');
-};
 
-export const getRepository = async (repoId: string) => {
-  return apiFetch<RepositoryMetadata>(`/repositories/${repoId}`);
-};
 
 // ── Repository Activity types (returned by /repository-activity) ────────────
 

@@ -2,7 +2,7 @@ import React, { Suspense, lazy } from 'react';
 import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import Layout from './components/Layout';
-import { FeatureGate } from './components/FeatureGate';
+import RequireRepo from './components/RequireRepo';
 
 // Lazy load pages for performance
 const LandingPage   = lazy(() => import('./pages/LandingPage'));
@@ -12,6 +12,9 @@ const SemanticSearch= lazy(() => import('./pages/SemanticSearch'));
 const ImpactAnalysis= lazy(() => import('./pages/ImpactAnalysis'));
 const AIOnboarding  = lazy(() => import('./pages/AIOnboarding'));
 const CommitHistory = lazy(() => import('./pages/CommitHistory'));
+const AuthPage      = lazy(() => import('./pages/AuthPage'));
+const ProfilePage   = lazy(() => import('./pages/ProfilePage'));
+const MyProfileRedirect = lazy(() => import('./pages/ProfilePage').then(m => ({ default: m.MyProfileRedirect })));
 
 // ── Page Loading Fallback ─────────────────────────────────────────────────
 const PageLoader: React.FC = () => (
@@ -47,6 +50,18 @@ const AnimatedRoutes: React.FC = () => {
       <Routes location={location} key={location.pathname}>
         {/* Landing page - no layout shell */}
         <Route path="/" element={<LandingPage />} />
+        <Route path="/login" element={<AuthPage key="login" mode="login" />} />
+        <Route path="/signup" element={<AuthPage key="signup" mode="signup" />} />
+        <Route path="/profile" element={<MyProfileRedirect />} />
+        <Route path="/u/:username" element={
+          <Layout>
+            <Suspense fallback={<PageLoader />}>
+              <PageTransition>
+                <ProfilePage />
+              </PageTransition>
+            </Suspense>
+          </Layout>
+        } />
 
         {/* App pages - with layout */}
         <Route path="/dashboard" element={
@@ -62,7 +77,9 @@ const AnimatedRoutes: React.FC = () => {
           <Layout>
             <Suspense fallback={<PageLoader />}>
               <PageTransition>
-                <GraphExplorer />
+                <RequireRepo feature="System Explorer" description="It maps your codebase into an interactive graph of subsystems, files and dependencies.">
+                  <GraphExplorer />
+                </RequireRepo>
               </PageTransition>
             </Suspense>
           </Layout>
@@ -71,9 +88,9 @@ const AnimatedRoutes: React.FC = () => {
           <Layout>
             <Suspense fallback={<PageLoader />}>
               <PageTransition>
-                <FeatureGate featureKey="semanticSearch" featureName="Semantic Search">
+                <RequireRepo feature="Semantic Search" description="It answers plain-English questions about your code with the exact files and functions involved.">
                   <SemanticSearch />
-                </FeatureGate>
+                </RequireRepo>
               </PageTransition>
             </Suspense>
           </Layout>
@@ -82,9 +99,9 @@ const AnimatedRoutes: React.FC = () => {
           <Layout>
             <Suspense fallback={<PageLoader />}>
               <PageTransition>
-                <FeatureGate featureKey="impactAnalysis" featureName="Impact Analysis">
+                <RequireRepo feature="Impact Analysis" description="It shows everything that depends on a file or function before you change it.">
                   <ImpactAnalysis />
-                </FeatureGate>
+                </RequireRepo>
               </PageTransition>
             </Suspense>
           </Layout>
@@ -93,9 +110,9 @@ const AnimatedRoutes: React.FC = () => {
           <Layout>
             <Suspense fallback={<PageLoader />}>
               <PageTransition>
-                <FeatureGate featureKey="aiOnboarding" featureName="AI Onboarding">
+                <RequireRepo feature="AI Onboarding" description="It builds a guided walkthrough of your codebase, grounded in the actual code.">
                   <AIOnboarding />
-                </FeatureGate>
+                </RequireRepo>
               </PageTransition>
             </Suspense>
           </Layout>
@@ -104,9 +121,9 @@ const AnimatedRoutes: React.FC = () => {
           <Layout>
             <Suspense fallback={<PageLoader />}>
               <PageTransition>
-                <FeatureGate featureKey="commitHistory" featureName="Commit History">
+                <RequireRepo feature="Commit History" description="It shows the recent commits and the most frequently changed parts of your code.">
                   <CommitHistory />
-                </FeatureGate>
+                </RequireRepo>
               </PageTransition>
             </Suspense>
           </Layout>

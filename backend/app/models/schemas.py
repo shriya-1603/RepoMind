@@ -34,63 +34,6 @@ class AnalysisStatusResponse(BaseModel):
     message: str
 
 
-class RepoSummaryResponse(BaseModel):
-    repo_name: str
-    files: int
-    functions: int
-    classes: int
-    dependencies: int
-    risk_score: int
-
-
-class GraphNode(BaseModel):
-    id: str
-    path: str
-    name: str
-    type: Literal['component', 'hook', 'util', 'type', 'context', 'api', 'page', 'config']
-    linesOfCode: int
-    exports: List[str]
-    importCount: int
-    exportCount: int
-    complexity: int
-    lastModified: str
-    description: str
-    sourcePreview: str
-    blastRadius: List[str]
-
-
-class GraphEdge(BaseModel):
-    id: str
-    source: str
-    target: str
-    importType: Literal['default', 'named', 'namespace', 're-export']
-    symbols: List[str]
-
-
-class GraphResponse(BaseModel):
-    nodes: List[GraphNode]
-    edges: List[GraphEdge]
-
-
-class RefactorScenarioModel(BaseModel):
-    id: str
-    title: str
-    summary: str
-    affectedFiles: List[str]
-    outcome: str
-
-
-class ImpactAnalysisResponse(BaseModel):
-    id: str
-    targetFile: str
-    riskLevel: Literal['low', 'medium', 'high', 'critical']
-    directDependents: List[str]
-    transitiveDependents: List[str]
-    impactScore: int
-    recommendations: List[str]
-    scenarios: List[RefactorScenarioModel]
-
-
 class ImpactDependencyNode(BaseModel):
     id: str
     type: Literal['file', 'function', 'class', 'import', 'repository']
@@ -121,18 +64,6 @@ class ChangeSimulationRequest(BaseModel):
     target: str
 
 
-class ChangeSimulationResponse(BaseModel):
-    source: Literal['neo4j', 'mock']
-    target: str
-    directFiles: List[str]
-    directFunctions: List[str]
-    indirectFunctions: List[str]
-    affectedClasses: List[str]
-    blastRadius: int
-    riskScore: int
-    explanation: str
-
-
 class BlastRadiusDetail(BaseModel):
     direct: int
     indirect: int
@@ -149,40 +80,6 @@ class ChangeSimulationRealResponse(BaseModel):
     blastRadius: BlastRadiusDetail
     riskScore: int
     explanation: str
-
-
-class SemanticHit(BaseModel):
-    file: str
-    path: str
-    relevance: int
-    snippet: str
-    type: Literal['component', 'hook', 'util', 'type', 'context', 'api', 'page']
-    explanation: str
-
-
-class SemanticSearchResponse(BaseModel):
-    query: str
-    answer: str
-    confidence: float
-    sources: List[str]
-    results: List[SemanticHit]
-
-
-class RepositoryMetadata(BaseModel):
-    repo_id: str
-    owner: str
-    name: str
-    full_name: str
-    branch: str
-    local_path: str
-    imported_at: str
-    primary_language: str
-    file_count: int
-    total_lines: int
-
-
-class RepositoriesListResponse(BaseModel):
-    repositories: List[RepositoryMetadata]
 
 
 # ── Repository Architect Schemas ──────────────────────────────────────────
@@ -305,6 +202,22 @@ class RepositoryIntelligence(BaseModel):
     healthBreakdown: Optional[List[HealthBreakdownItem]] = None
 
 
+class AnalysisCoverage(BaseModel):
+    """Which share of the repository's source files the analysis covered."""
+    totalFilesFound: int = 0
+    sourceFilesFound: int
+    filesAnalyzed: int
+    sourceFilesAnalyzed: int = 0
+    testFilesAnalyzed: int = 0
+    docsFilesAnalyzed: int = 0
+    failedFiles: int = 0
+    unsupportedCodeFiles: Dict[str, int] = {}
+    excludedTestsAndDocs: int
+    skippedOverLimit: int
+    fileLimit: int
+    includeTestsAndDocs: bool = False
+
+
 class RepositorySummaryReal(BaseModel):
     """Complete repository architecture summary from Neo4j."""
     source: Literal['neo4j', 'mock']
@@ -336,6 +249,9 @@ class RepositorySummaryReal(BaseModel):
 
     # v2 Repository Intelligence
     repositoryIntelligence: Optional[RepositoryIntelligence] = None
+
+    # Share of the repository's source files that were analyzed
+    coverage: Optional[AnalysisCoverage] = None
 
 
 # ── Repository Activity Schemas ───────────────────────────────────────────────

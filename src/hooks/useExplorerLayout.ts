@@ -48,9 +48,14 @@ export const useExplorerLayout = (
       subMap.get(groupName)!.push(n.id);
     });
 
+    // Index lookups once: these loops used to be quadratic in node and edge
+    // counts, which froze the explorer on large repositories.
+    const nodeById = new Map<string, RealGraphNode>();
+    nodes.forEach(n => nodeById.set(n.id, n));
+
     const list: Subsystem[] = [];
     Array.from(subMap.entries()).forEach(([name, fIds]) => {
-      const blockFiles = nodes.filter(n => fIds.includes(n.id));
+      const blockFiles = fIds.map(id => nodeById.get(id)).filter((n): n is RealGraphNode => !!n);
       const entryFiles = blockFiles
         .filter(n => (n.metadata.imports_count || 0) < 3)
         .slice(0, 2)
@@ -86,26 +91,25 @@ export const useExplorerLayout = (
       });
     });
 
-    // Compute subsystem dependencies
+    // Compute subsystem dependencies: any edge from a file in one subsystem
+    // to a file in another.
+    const subOfFile = new Map<string, string>();
+    list.forEach(sub => sub.fileIds.forEach(fId => subOfFile.set(fId, sub.id)));
+    const deps = new Map<string, Set<string>>(list.map(sub => [sub.id, new Set<string>()]));
+    edges.forEach(e => {
+      const fromSub = subOfFile.get(e.source);
+      const toSub = subOfFile.get(e.target);
+      if (fromSub && toSub && fromSub !== toSub) deps.get(fromSub)!.add(toSub);
+    });
     list.forEach(sub => {
-      const otherDeps = new Set<string>();
-      sub.fileIds.forEach(fId => {
-        edges.forEach(e => {
-          if (e.source === fId) {
-            const targetSub = list.find(s => s.fileIds.includes(e.target) && s.id !== sub.id);
-            if (targetSub) otherDeps.add(targetSub.id);
-          }
-        });
-      });
-      sub.dependencies = Array.from(otherDeps);
+      sub.dependencies = Array.from(deps.get(sub.id) ?? []);
     });
 
     // Compute incoming dependencies
     list.forEach(sub => {
-      const incoming = list
-        .filter(s => s.dependencies.includes(sub.id))
+      sub.incomingDependencies = list
+        .filter(s => s.id !== sub.id && deps.get(s.id)!.has(sub.id))
         .map(s => s.id);
-      sub.incomingDependencies = incoming;
     });
 
     return list;
@@ -113,6 +117,8 @@ export const useExplorerLayout = (
 
   // 2. Compute dynamic grid layout positioning
   const layoutNodes = useMemo<PositionedNode[]>(() => {
+    const nodeById = new Map<string, RealGraphNode>();
+    nodes.forEach(n => nodeById.set(n.id, n));
     const positioned: PositionedNode[] = [];
     const blockSpacingX = 680;
     const blockSpacingY = 480;
@@ -141,23 +147,16 @@ export const useExplorerLayout = (
       const padding = 24;
       const headerOffset = 130;
 
-      const childFiles = nodes.filter(n => sub.fileIds.includes(n.id));
-      const entryNodeIds = sub.entryFiles;
-      const criticalNodeIds = sub.criticalFiles;
+      const childFiles = sub.fileIds.map(id => nodeById.get(id)).filter((n): n is RealGraphNode => !!n);
+      const entryNodeIds = new Set(sub.entryFiles);
+      const criticalNodeIds = new Set(sub.criticalFiles);
 
       const categorizedFiles = childFiles.map(f => {
         let role: 'entry' | 'core' | 'helper' = 'core';
-        if (entryNodeIds.includes(f.id)) role = 'entry';
-        else if (criticalNodeIds.includes(f.id)) role = 'core';
+        if (entryNodeIds.has(f.id)) role = 'entry';
+        else if (criticalNodeIds.has(f.id)) role = 'core';
         else if ((f.metadata.imports_count || 0) > 3) role = 'helper';
         return { node: f, role };
-      });
-
-      console.log("=== SUBSYSTEM LAYOUT TRACE ===", {
-        subsystem: sub.id,
-        expandedSubsystemId,
-        isExpanded,
-        fileCount: categorizedFiles.length
       });
 
       const rowsCount = Math.max(Math.ceil(childFiles.length / COLS), 1);

@@ -1,6 +1,7 @@
 import logging
 from typing import Dict, Any, List
 from app.services.repository_intelligence.generators.base_generator import BaseGenerator
+from app.services.repository_intelligence.generators._facts_text import functions_per_file
 
 logger = logging.getLogger(__name__)
 
@@ -27,20 +28,12 @@ class CriticalFilesGenerator(BaseGenerator):
             seen.add(path_abs)
 
             fan_in = hs.get("dependencyCount", 0)
-            affected_fns = min(total_fns, max(0, int(fan_in * (total_fns / total_files))))
+            own_fns = functions_per_file(facts).get(path_abs, 0)
+            affected_fns = own_fns
             affected_mods = min(fan_in, total_files)
             execution_pct = min(99, int(fan_in / total_files * 100)) if fan_in > 0 else None
-
-            name_lower = name.lower()
-            if any(kw in name_lower for kw in ("config", "settings", "args", "setup")):
-                role_desc = "Configuration schema definition. Coordinates global system thresholds and parameters."
-            elif any(kw in name_lower for kw in ("app", "main", "cli", "run", "entry", "wrapper", "pipeline", "manager")):
-                role_desc = "Central orchestration hub. Coordinates high-level control flows and data streams."
-            else:
-                role_desc = "Operational logic component. Implements processing algorithms and state transformation."
-
-            metric_str = f"Modifying this module carries a high regression risk: it affects {affected_mods} depending modules and has a blast radius extending to {affected_fns} downstream function signatures across the dependency tree."
-            reason = f"{role_desc} {metric_str}"
+            reason = (f"{fan_in} of {total_files} source files import it or call into it, so a change to it "
+                      f"can affect all of them. It defines {own_fns} function{'s' if own_fns != 1 else ''}.")
 
             critical.append({
                 "name": name,

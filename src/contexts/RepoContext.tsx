@@ -22,8 +22,12 @@ interface RepoContextType {
 
 const RepoContext = createContext<RepoContextType | undefined>(undefined);
 
-const loadState = () => {
-  const saved = localStorage.getItem('repomind_active_repo');
+// Legacy key shared by everyone using this browser; replaced by a per-account key.
+const LEGACY_KEY = 'repomind_active_repo';
+
+const loadState = (storageKey: string) => {
+  try { localStorage.removeItem(LEGACY_KEY); } catch { /* storage unavailable */ }
+  const saved = localStorage.getItem(storageKey);
   if (saved) {
     try {
       return JSON.parse(saved);
@@ -32,8 +36,37 @@ const loadState = () => {
   return null;
 };
 
-export const RepoProvider = ({ children }: { children: ReactNode }) => {
-  const initialState = loadState() || { analysisId: null, repoUrl: null, repoName: null, source: 'none' };
+export interface PersistedRepoState {
+  analysisId: string | null;
+  repoUrl: string | null;
+  repoName: string | null;
+  source: 'neo4j' | 'mock' | 'none';
+}
+
+interface RepoProviderProps {
+  children: ReactNode;
+  /** localStorage key used for signed-out visitors. */
+  storageKey?: string;
+  /** Signed in: the account's saved state from the backend (the source of truth). */
+  serverState?: PersistedRepoState | null;
+  /** Signed in: saves the state to the account on the backend. */
+  onPersist?: (state: PersistedRepoState) => void;
+}
+
+const EMPTY_STATE: PersistedRepoState = { analysisId: null, repoUrl: null, repoName: null, source: 'none' };
+
+export const RepoProvider = ({ children, storageKey = 'repomind_active_repo:guest', serverState, onPersist }: RepoProviderProps) => {
+  const [initialState] = useState<PersistedRepoState>(() =>
+    (onPersist ? serverState : loadState(storageKey)) || EMPTY_STATE,
+  );
+
+  const persist = useCallback((state: PersistedRepoState) => {
+    if (onPersist) {
+      onPersist(state);
+    } else {
+      try { localStorage.setItem(storageKey, JSON.stringify(state)); } catch { /* storage unavailable */ }
+    }
+  }, [onPersist, storageKey]);
 
   const [analysisId, setAnalysisIdState] = useState<string | null>(initialState.analysisId);
   const [repoUrl, setRepoUrlState] = useState<string | null>(initialState.repoUrl);
@@ -49,8 +82,8 @@ export const RepoProvider = ({ children }: { children: ReactNode }) => {
     setRepoUrlState(url);
     setRepoNameState(name);
     setSourceState(src);
-    localStorage.setItem('repomind_active_repo', JSON.stringify({ analysisId: id, repoUrl: url, repoName: name, source: src }));
-  }, []);
+    persist({ analysisId: id, repoUrl: url, repoName: name, source: src });
+  }, [persist]);
 
   const setActiveRepository = useCallback((name: string, url: string, id: string, src: 'neo4j' | 'mock' | 'none') => {
     saveState(id, url, name, src);
@@ -68,8 +101,8 @@ export const RepoProvider = ({ children }: { children: ReactNode }) => {
 
   const setAnalysisId = useCallback((id: string | null) => {
     setAnalysisIdState(id);
-    localStorage.setItem('repomind_active_repo', JSON.stringify({ analysisId: id, repoUrl, repoName, source }));
-  }, [repoUrl, repoName, source]);
+    persist({ analysisId: id, repoUrl, repoName, source });
+  }, [repoUrl, repoName, source, persist]);
 
   const startAnalysis = useCallback(async (url: string) => {
     setStatus('loading');

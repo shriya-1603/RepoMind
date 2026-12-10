@@ -25,6 +25,7 @@ import type {
   Contributor,
   RecentCommit,
   RepositoryIntelligence,
+  AnalysisCoverage,
 } from '../services/repoApi';
 import {
   trackDashboardLoad,
@@ -197,6 +198,44 @@ function initials(name: string): string {
 }
 
 // ── Small UI primitives ───────────────────────────────────────────────────
+
+/** "Analyzed X of Y source files", plus what was left out and why. */
+const AnalysisCoverageNote: React.FC<{ coverage: AnalysisCoverage }> = ({ coverage }) => {
+  const { filesAnalyzed, excludedTestsAndDocs, skippedOverLimit, fileLimit } = coverage;
+  const totalFound = coverage.totalFilesFound ?? coverage.sourceFilesFound;
+  const partial = skippedOverLimit > 0 || excludedTestsAndDocs > 0;
+  const tests = coverage.testFilesAnalyzed ?? 0;
+  const docs = coverage.docsFilesAnalyzed ?? 0;
+  const source = coverage.sourceFilesAnalyzed ?? filesAnalyzed - tests - docs;
+  const notes: string[] = [];
+  notes.push(`${source.toLocaleString()} source · ${tests.toLocaleString()} test · ${docs.toLocaleString()} docs/example files`);
+  if (tests + docs > 0) notes.push('dashboard insights use source files; tests and docs are in the graph');
+  if (excludedTestsAndDocs > 0) notes.push(`${excludedTestsAndDocs.toLocaleString()} test and docs files left out by setting`);
+  if (skippedOverLimit > 0) notes.push(`${skippedOverLimit.toLocaleString()} skipped by the ${fileLimit.toLocaleString()}-file limit`);
+  if ((coverage.failedFiles ?? 0) > 0) notes.push(`${coverage.failedFiles!.toLocaleString()} could not be parsed`);
+  const unsupported = Object.entries(coverage.unsupportedCodeFiles ?? {}).sort((a, b) => b[1] - a[1]);
+  if (unsupported.length > 0) {
+    notes.push(`not analyzed (language not supported yet): ${unsupported.slice(0, 4).map(([ext, n]) => `${n.toLocaleString()} ${ext}`).join(', ')}`);
+  }
+  return (
+    <div
+      data-testid="analysis-coverage"
+      className="flex items-start gap-2 text-xs rounded-xl px-4 py-3 border"
+      style={partial
+        ? { color: '#fbbf24', background: 'rgba(245,158,11,0.08)', borderColor: 'rgba(245,158,11,0.3)' }
+        : { color: 'var(--text-secondary)', background: 'rgba(255,255,255,0.02)', borderColor: 'rgba(255,255,255,0.06)' }}
+    >
+      <FileCode size={14} className="flex-shrink-0 mt-0.5" />
+      <div>
+        <span className="font-semibold">
+          Analyzed {filesAnalyzed.toLocaleString()} of {totalFound.toLocaleString()} code files
+        </span>
+        {partial && <span>. These numbers describe part of the repository.</span>}
+        {notes.length > 0 && <div className="mt-0.5 opacity-80">{notes.join(' · ')}</div>}
+      </div>
+    </div>
+  );
+};
 
 const StatPill: React.FC<{
   label: string;
@@ -1045,7 +1084,7 @@ const AITechnicalBriefing: React.FC<{ briefing: RepositoryIntelligence }> = ({ b
 // ── LOADED STATE ──────────────────────────────────────────────────────────
 
 const LoadedDashboard: React.FC = () => {
-  const { analysisId, repoName, repoUrl, source, clearActiveRepository } = useRepo();
+  const { analysisId, repoName, repoUrl, clearActiveRepository } = useRepo();
   const [summary, setSummary] = useState<RepositorySummaryRealData | null>(null);
   const [graphData, setGraphData] = useState<RealGraphResponse | null>(null);
   const [activity, setActivity] = useState<RepositoryActivityData | null>(null);
@@ -1077,7 +1116,11 @@ const LoadedDashboard: React.FC = () => {
       })
       .catch(err => {
         trackSummaryFetch(analysisId, repoName ?? '', Date.now() - summaryStart, false);
-        setFetchError(err.message ?? 'Failed to load summary');
+        setFetchError(
+          err?.status === 404
+            ? 'This analysis was not found. It may have been removed; analyze the repository again to rebuild it.'
+            : (err.message ?? 'Failed to load summary'),
+        );
       })
       .finally(() => setLoadingSummary(false));
 
@@ -1185,9 +1228,6 @@ const LoadedDashboard: React.FC = () => {
                   {repoUrl} <ExternalLink size={10} />
                 </a>
               )}
-              <span className={`badge ${source === 'neo4j' ? 'badge-green' : 'badge-indigo'} text-[10px]`}>
-                {source === 'neo4j' ? 'Neo4j' : 'Mock'}
-              </span>
               <span className="badge badge-indigo text-[10px] font-mono">id:{shortId}</span>
             </div>
           </div>
@@ -1275,6 +1315,7 @@ const LoadedDashboard: React.FC = () => {
         )}
       </div>
 
+
       {/* Error banner */}
       {fetchError && (
         <div className="flex items-start gap-2 text-xs text-rose-400 bg-rose-500/10 border border-rose-500/20 rounded-xl p-4">
@@ -1320,13 +1361,16 @@ const LoadedDashboard: React.FC = () => {
 
           {/* ── Stats row ──────────────────────────────────────────────── */}
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
-            <StatPill icon={FileCode}   label="Files Parsed"  value={summary.totalFiles.toLocaleString()} color="var(--accent)" delay={0.05} />
+            <StatPill icon={FileCode}   label="Source Files"  value={summary.totalFiles.toLocaleString()} color="var(--accent)" delay={0.05} />
             <StatPill icon={Activity}   label="Functions"     value={summary.totalFunctions.toLocaleString()} color="var(--accent-text)" delay={0.08} />
             <StatPill icon={Layers}     label="Classes"       value={summary.totalClasses.toLocaleString()} color="var(--accent-text)" delay={0.11} />
             <StatPill icon={TrendingUp} label="Imports"       value={summary.totalImports.toLocaleString()} color="var(--accent)" delay={0.14} />
             <StatPill icon={BarChart3}  label="Graph Nodes"   value={graphData ? graphData.nodes.length.toLocaleString() : '–'} color="var(--text-secondary)" delay={0.17} />
             <StatPill icon={GitBranch}  label="Graph Edges"   value={graphData ? graphData.edges.length.toLocaleString() : '–'} color="var(--accent-gold)" delay={0.20} />
           </div>
+
+          {/* ── Analysis coverage: how much of the repo the numbers describe ── */}
+          {summary.coverage && <AnalysisCoverageNote coverage={summary.coverage} />}
 
           {/* ── Health + Complexity + Coverage row ──────────────────────── */}
           <div className="grid md:grid-cols-3 gap-5">

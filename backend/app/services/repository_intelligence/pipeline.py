@@ -141,7 +141,11 @@ class RepositoryIntelligencePipeline:
             },
             "domain": context.get("domain") or {},
             "observations": context.get("observations") or [],
-            "closingSentence": "Pipeline execution completed successfully.",
+            "closingSentence": (
+                f"Based on {facts.get('stats', {}).get('files', 0):,} source files, "
+                f"{facts.get('stats', {}).get('functions', 0):,} functions and "
+                f"{facts.get('stats', {}).get('classes', 0):,} classes."
+            ),
             "healthScore": health_info.get("healthScore", 100),
             "healthBreakdown": health_info.get("healthBreakdown", []),
             "architecture": context.get("architecture") or []

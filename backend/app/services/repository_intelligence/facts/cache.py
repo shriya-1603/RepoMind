@@ -5,8 +5,10 @@ from typing import Dict, Any, Optional
 
 logger = logging.getLogger(__name__)
 
-# Cache directory located in app temporary path
-CACHE_DIR = "/Users/shriyakotala/.gemini/antigravity-ide/brain/ea762503-c2d3-4444-bac1-ed7f45dbe2e7/scratch/facts_cache"
+from app.core.config import settings
+
+# Cache directory comes from config (REPOMIND_FACTS_CACHE_DIR, default backend/storage/facts_cache)
+CACHE_DIR = str(settings.facts_cache_dir)
 
 class FactsCache:
     """Manages local JSON caching for extracted repository facts per analysis_id."""

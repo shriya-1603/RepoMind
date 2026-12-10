@@ -13,6 +13,9 @@ logger = logging.getLogger(__name__)
 from pathlib import Path
 import json
 
+# Contributors listed in the activity payload (the total is in the overview)
+MAX_CONTRIBUTORS_RETURNED = 100
+
 # In-memory store keyed by analysis_id
 _GIT_METADATA_STORE: dict[str, dict[str, Any]] = {}
 
@@ -88,7 +91,7 @@ def _run_git(args: list[str], cwd: str) -> str:
             cwd=cwd,
             capture_output=True,
             text=True,
-            timeout=30,
+            timeout=180,
         )
         if result.returncode != 0:
             logger.debug("[git_metadata] git %s failed: %s", args[0], result.stderr[:200])
@@ -153,12 +156,12 @@ def _extract(repo_path: str, max_commits: int) -> dict[str, Any]:
         ["log", "-1", "--format=%cI"], cwd=repo_path
     )
 
-    # Unique active contributors
+    # Unique contributors over the whole history (%aE honours .mailmap)
     contributor_names_raw = _run_git(
-        ["log", "--format=%ae"], cwd=repo_path
+        ["log", "--format=%aE"], cwd=repo_path
     )
     active_contributor_emails = set(
-        e for e in contributor_names_raw.splitlines() if e.strip()
+        e.strip().lower() for e in contributor_names_raw.splitlines() if e.strip()
     )
 
     # ── Recent commits ────────────────────────────────────────────────────────
@@ -167,7 +170,7 @@ def _extract(repo_path: str, max_commits: int) -> dict[str, Any]:
         [
             "log",
             f"-{max_commits}",
-            "--format=%H|%s|%an|%ae|%cI",
+            "--format=%H|%s|%aN|%aE|%cI",
             "--no-merges",
         ],
         cwd=repo_path,
@@ -203,6 +206,7 @@ def _extract(repo_path: str, max_commits: int) -> dict[str, Any]:
                 "log",
                 f"-{max_commits}",
                 "--no-merges",
+                "--no-renames",
                 "--name-only",
                 "--format=COMMIT:%H",
             ],
@@ -216,13 +220,17 @@ def _extract(repo_path: str, max_commits: int) -> dict[str, Any]:
         [
             "log",
             "--no-merges",
+            # Rename detection would download old file contents in a blobless clone
+            "--no-renames",
             "--name-only",
-            "--format=COMMIT:%H|%an|%ae|%cI",
+            "--format=COMMIT:%H|%aN|%aE|%cI",
         ],
         cwd=repo_path,
     )
 
     contributors = _build_contributors(full_log)
+    contributor_count = len(contributors) or len(active_contributor_emails)
+    contributors = contributors[:MAX_CONTRIBUTORS_RETURNED]
 
     return {
         "source": "git",
@@ -230,7 +238,7 @@ def _extract(repo_path: str, max_commits: int) -> dict[str, Any]:
             "defaultBranch": default_branch,
             "lastCommitDate": last_commit_date,
             "totalCommits": total_commits,
-            "activeContributors": len(active_contributor_emails),
+            "activeContributors": contributor_count,
         },
         "recentCommits": recent_commits,
         "contributors": contributors,
@@ -252,7 +260,10 @@ def _attach_files_to_commits(
             sha_full = line[7:].strip()
             current_sha = sha_full[:12]
         elif line.strip() and current_sha and current_sha in sha_to_commit:
-            sha_to_commit[current_sha]["filesChanged"].append(line.strip())
+            raw_path = line.strip()
+            clean_path = raw_path.split("\t")[-1].strip()
+            if clean_path:
+                sha_to_commit[current_sha]["filesChanged"].append(clean_path)
 
 
 def _build_contributors(full_log: str) -> list[dict[str, Any]]:
@@ -289,18 +300,25 @@ def _build_contributors(full_log: str) -> list[dict[str, Any]]:
                 }
             c = contribs[current_email]
             c["commitCount"] += 1
+            names = c.setdefault("_names", {})
+            names[author_name.strip()] = names.get(author_name.strip(), 0) + 1
             # Keep the most recent date
             if date > c["lastActiveDate"]:
                 c["lastActiveDate"] = date
 
         elif line.strip() and current_email and current_email in contribs:
-            path = line.strip()
+            raw_path = line.strip()
+            path = raw_path.split("\t")[-1].strip()
+            if not path:
+                continue
             files = contribs[current_email]["files"]
             if path not in files:
                 files[path] = {"count": 0, "lastDate": current_date or ""}
             files[path]["count"] += 1
             if (current_date or "") > files[path]["lastDate"]:
                 files[path]["lastDate"] = current_date or ""
+
+    contribs = _merge_identities(contribs)
 
     # ── Compute total commits per file (across all contributors) ───────────
     file_total_commits: dict[str, int] = {}
@@ -341,16 +359,86 @@ def _build_contributors(full_log: str) -> list[dict[str, Any]]:
             }
         )
 
-    # Sort by commit count descending
+    # Sort by commit count descending; _extract caps the list, overview has the count
     result.sort(key=lambda x: -x["commitCount"])
     return result
+
+
+def _identity_keys(name: str, email: str) -> list[str]:
+    """Keys that identify one person across commits: the email, the GitHub
+    login in a noreply address, and the name with case/punctuation removed."""
+    import re
+    keys = [f"email:{email.lower()}"]
+    m = re.match(r"^(?:\d+\+)?([^@]+)@users\.noreply\.github\.com$", email.lower())
+    if m:
+        keys.append(f"name:{re.sub(r'[^a-z0-9]', '', m.group(1))}")
+    norm = re.sub(r"[^a-z0-9]", "", (name or "").lower())
+    if len(norm) >= 4 and norm not in ("unknown", "root", "admin", "user", "githubactions"):
+        keys.append(f"name:{norm}")
+    return keys
+
+
+def _merge_identities(contribs: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """Merge contributors who are the same person under different emails or
+    spellings of their name (e.g. "TJ Holowaychuk" / "Tj Holowaychuk")."""
+    parent: dict[str, str] = {}
+
+    def find(x: str) -> str:
+        while parent.get(x, x) != x:
+            parent[x] = parent.get(parent[x], parent[x])
+            x = parent[x]
+        return x
+
+    def union(a: str, b: str) -> None:
+        ra, rb = find(a), find(b)
+        if ra != rb:
+            parent[ra] = rb
+
+    for email, c in contribs.items():
+        keys = _identity_keys(c["name"], email)
+        for k in keys:
+            parent.setdefault(k, k)
+        for k in keys[1:]:
+            union(keys[0], k)
+
+    groups: dict[str, list[str]] = {}
+    for email in contribs:
+        groups.setdefault(find(f"email:{email.lower()}"), []).append(email)
+
+    merged: dict[str, dict[str, Any]] = {}
+    for members in groups.values():
+        members.sort(key=lambda e: -contribs[e]["commitCount"])
+        primary = dict(contribs[members[0]])
+        primary["files"] = {k: dict(v) for k, v in primary["files"].items()}
+        primary["emails"] = members
+        for e in members[1:]:
+            other = contribs[e]
+            primary["commitCount"] += other["commitCount"]
+            if other["lastActiveDate"] > primary["lastActiveDate"]:
+                primary["lastActiveDate"] = other["lastActiveDate"]
+            for path, info in other["files"].items():
+                cur = primary["files"].setdefault(path, {"count": 0, "lastDate": ""})
+                cur["count"] += info["count"]
+                if info["lastDate"] > cur["lastDate"]:
+                    cur["lastDate"] = info["lastDate"]
+        # Show the name this person used most often (ignoring placeholder names like "—")
+        name_counts: dict[str, int] = {}
+        for e in members:
+            for nm, n in (contribs[e].get("_names") or {}).items():
+                name_counts[nm] = name_counts.get(nm, 0) + n
+        real_names = {nm: n for nm, n in name_counts.items() if sum(ch.isalnum() for ch in nm) >= 2}
+        if real_names:
+            primary["name"] = max(real_names.items(), key=lambda kv: kv[1])[0]
+        merged[members[0]] = primary
+    return merged
 
 
 def _infer_primary_areas(file_paths: list[str]) -> list[str]:
     """Extract top-level directories from file paths as primary areas."""
     areas: dict[str, int] = {}
     for path in file_paths:
-        parts = path.split("/")
+        clean_path = path.split("\t")[-1].strip()
+        parts = clean_path.split("/")
         area = parts[0] if len(parts) > 1 else "(root)"
         areas[area] = areas.get(area, 0) + 1
     return [k for k, _ in sorted(areas.items(), key=lambda x: -x[1])[:5]]

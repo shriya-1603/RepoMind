@@ -1,6 +1,6 @@
 import React, { memo } from 'react';
 import { motion } from 'framer-motion';
-import { X, Layers, ShieldAlert, FolderCode, ArrowRightLeft, Cpu } from 'lucide-react';
+import { X, Layers, FolderCode, ArrowRightLeft } from 'lucide-react';
 import type { Subsystem } from '../hooks/useExplorerLayout';
 
 interface SubsystemDetailsPanelProps {

@@ -1,10 +1,10 @@
 import React from 'react';
-import { Map, Focus, FolderKanban, ChevronRight } from 'lucide-react';
+import { Map, Focus, FolderKanban } from 'lucide-react';
 
 export interface NavPathItem {
   id: string;
   label: string;
-  type: 'system' | 'file' | 'class' | 'function';
+  type: 'system' | 'folder' | 'file' | 'class' | 'function' | 'multi-search';
 }
 
 interface ExplorerHeaderProps {
@@ -17,8 +17,6 @@ interface ExplorerHeaderProps {
 
 export const ExplorerHeader: React.FC<ExplorerHeaderProps> = ({
   viewMode,
-  activeSubsystemName,
-  activeFileName,
   navPath,
   onBreadcrumbClick,
 }) => {
@@ -34,18 +32,18 @@ export const ExplorerHeader: React.FC<ExplorerHeaderProps> = ({
       return { subtitle: 'Class methods and inheritance hierarchy', icon: Focus };
     }
     if (current.type === 'file') {
-      return { subtitle: activeSubsystemName ? `Inside ${activeSubsystemName} Subsystem` : 'File Node Details', icon: Focus };
+      return { subtitle: 'What it defines (below), imports (right) and is imported by (left)', icon: Focus };
     }
-    if (activeSubsystemName) {
-      return { subtitle: 'Exploring inner files and metrics', icon: Map };
+    if (current.type === 'folder') {
+      return { subtitle: 'Sub-folders and files; code that uses others on the left, shared code on the right', icon: Map };
     }
-    return { subtitle: 'Overview of repository subsystems', icon: Map };
+    return { subtitle: 'Top-level folders; code that uses others on the left, shared code on the right', icon: Map };
   };
 
   const { subtitle, icon: Icon } = getContextString();
 
   return (
-    <div className="absolute top-4 left-4 z-10 pointer-events-auto flex items-center gap-3 glass border border-white/8 bg-slate-950/80 px-4 py-2.5 rounded-xl shadow-2xl">
+    <div className="absolute top-4 left-4 z-10 pointer-events-auto flex items-center gap-3 max-w-[calc(100%-260px)] glass border border-white/8 bg-slate-950/80 px-4 py-2.5 rounded-xl shadow-2xl">
       <div className="w-7 h-7 rounded-lg bg-[var(--accent-dim)] border border-[var(--accent-border)] flex items-center justify-center text-[var(--accent)]">
         <Icon size={14} />
       </div>

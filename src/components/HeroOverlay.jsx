@@ -1,5 +1,7 @@
 import { AnimatePresence, motion } from "framer-motion";
 import { useNavigate } from "react-router-dom";
+import { useAuth } from "../contexts/AuthContext";
+import UserAvatar from "./UserAvatar";
 import {
   useScrollProgress,
   activeCardFromProgress,
@@ -12,6 +14,7 @@ const words = ["Turning", "repositories", "into memory."];
 
 export default function HeroOverlay() {
   const navigate = useNavigate();
+  const { user } = useAuth();
   const p = useScrollProgress();
   const side = usePanelSide();
   const active = activeCardFromProgress(p);
@@ -36,13 +39,42 @@ export default function HeroOverlay() {
             {"</> RepoMind"}
           </span>
         </div>
-        <button
-          data-testid="nav-cta"
-          onClick={() => navigate("/dashboard")}
-          className="px-4 py-2 rounded-full text-sm font-medium bg-white/[0.06] border border-white/12 text-white hover:bg-white/[0.12] transition-colors"
-        >
-          Open Dashboard
-        </button>
+        {user ? (
+          <div className="flex items-center gap-3">
+            <button
+              data-testid="nav-cta"
+              onClick={() => navigate("/dashboard")}
+              className="px-4 py-2 rounded-full text-sm font-medium bg-white/[0.06] border border-white/12 text-white hover:bg-white/[0.12] transition-colors"
+            >
+              Open Dashboard
+            </button>
+            <button
+              data-testid="nav-profile"
+              onClick={() => navigate(`/u/${user.username}`)}
+              aria-label="Your profile"
+              className="rounded-full hover:ring-2 hover:ring-white/30 transition"
+            >
+              <UserAvatar username={user.username} name={user.name} avatarUrl={user.avatar_url} size={36} />
+            </button>
+          </div>
+        ) : (
+          <div className="flex items-center gap-2">
+            <button
+              data-testid="nav-login"
+              onClick={() => navigate("/login")}
+              className="px-4 py-2 rounded-full text-sm font-medium text-white/85 hover:text-white transition-colors"
+            >
+              Log in
+            </button>
+            <button
+              data-testid="nav-signup"
+              onClick={() => navigate("/signup")}
+              className="px-4 py-2 rounded-full text-sm font-medium bg-[var(--accent)] text-[#04050A] hover:brightness-110 transition-all"
+            >
+              Sign up
+            </button>
+          </div>
+        )}
       </nav>
 
       {/* Large centered "RepoMind" — prominent at scroll=0, fades as user scrolls */}
@@ -115,7 +147,7 @@ export default function HeroOverlay() {
           >
             <button
               data-testid="hero-explore-btn"
-              onClick={() => navigate("/dashboard")}
+              onClick={() => navigate(user ? "/dashboard" : "/signup")}
               className="group px-6 py-3 rounded-full font-medium bg-[var(--accent)] text-[#04050A] accent-glow hover:brightness-110 transition-all"
             >
               Get Started
@@ -202,7 +234,7 @@ export default function HeroOverlay() {
             </p>
             <button
               data-testid="launch-btn"
-              onClick={() => navigate("/dashboard")}
+              onClick={() => navigate(user ? "/dashboard" : "/signup")}
               className="mt-8 px-8 py-3.5 rounded-full font-medium bg-[var(--accent)] text-[#04050A] accent-glow hover:brightness-110 transition-all"
             >
               Launch RepoMind →

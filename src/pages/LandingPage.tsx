@@ -6,6 +6,7 @@ import Scene from "../three/Scene";
 import HeroOverlay from "../components/HeroOverlay";
 import { setScrollProgress, setMouse } from "../lib/scrollStore";
 import { FEATURES } from "../data/features";
+import { useAuth } from "../contexts/AuthContext";
 
 const HERO_VH = 7.4;
 
@@ -29,6 +30,7 @@ const CHAPTERS = [
 
 function Editorial() {
   const navigate = useNavigate();
+  const { user } = useAuth();
   return (
     <div className="relative z-20 bg-[var(--bg)]" data-testid="editorial">
       {/* Marquee */}
@@ -138,7 +140,7 @@ function Editorial() {
         </p>
         <button
           data-testid="footer-launch-btn"
-          onClick={() => navigate("/dashboard")}
+          onClick={() => navigate(user ? "/dashboard" : "/signup")}
           className="mt-10 px-8 py-4 rounded-full font-medium bg-[var(--accent)] text-[#04050A] accent-glow hover:brightness-110 transition-all text-lg"
         >
           Launch RepoMind →

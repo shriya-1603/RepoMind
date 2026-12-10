@@ -1,42 +1,46 @@
 from typing import Dict, Any, List
 from app.services.repository_intelligence.generators.base_generator import BaseGenerator
+from app.services.repository_intelligence.facts.manifest_facts import known_dependencies
+
 
 class TechnologyGenerator(BaseGenerator):
-    """Detects external frameworks, database integrations, and library dependencies."""
+    """External frameworks and services the project depends on, from its
+    manifest's runtime dependencies (falling back to imported packages)."""
 
     output_key = "integrations"
 
     def generate(self, facts: Dict[str, Any], context: Dict[str, Any] = None) -> List[Dict[str, Any]]:
-        imports = facts.get("imports") or []
-        import_names = {imp.get("target_module") or imp.get("imported_module") or "" for imp in imports}
-        import_names = {n.split(".")[0].lower() for n in import_names if n}
+        manifest = facts.get("manifest") or {}
+        deps = list(manifest.get("dependencies") or [])
+        source = ", ".join(manifest.get("sources") or []) or "imports"
+        if not deps:
+            imports = facts.get("imports") or []
+            deps = sorted({
+                (imp.get("target_module") or imp.get("imported_module") or "").split(".")[0]
+                for imp in imports
+            } - {""})
 
-        detected = []
-        lib_registry = {
-            "torch": ("PyTorch", "data_processing", "Deep learning framework for tensor calculations and neural networks"),
-            "numpy": ("NumPy", "data_processing", "Scientific operations and multi-dimensional array processing"),
-            "fastapi": ("FastAPI", "web_service", "Modern high-performance web framework for APIs"),
-            "gradio": ("Gradio", "user_interface", "Rapid UI components for model visualization"),
-            "neo4j": ("Neo4j Driver", "graph_db", "Native graph database connection and Cypher query driver"),
-            "click": ("Click", "cli_tool", "Command-line interface construction toolset"),
-            "rich": ("Rich", "cli_tool", "Rich text formatting engine for terminal logs"),
-            "cv2": ("OpenCV", "data_processing", "Image processing algorithms and computer vision helper ops"),
-            "ffmpeg": ("FFmpeg Wrapper", "data_processing", "Media conversion and video framing hooks")
-        }
+        detected: List[Dict[str, Any]] = []
+        for k in known_dependencies(deps):
+            detected.append({
+                "title": k["name"],
+                "description": k["category_label"],
+                "evidence": [f"'{k['dependency']}' listed in {source}"],
+            })
 
-        for key, (name, cat, desc) in lib_registry.items():
-            if key in import_names:
-                detected.append({
-                    "title": name,
-                    "description": desc,
-                    "evidence": [f"Import '{key}' detected in source imports"]
-                })
+        known_keys = {k["dependency"] for k in known_dependencies(deps)}
+        others = [d for d in deps if d not in known_keys]
+        if others and manifest.get("dependencies"):
+            detected.append({
+                "title": f"{len(others)} other dependenc{'y' if len(others) == 1 else 'ies'}",
+                "description": ", ".join(others[:12]) + (" …" if len(others) > 12 else ""),
+                "evidence": [f"Runtime dependencies in {source}"],
+            })
 
         if not detected:
             detected.append({
-                "title": "Standard Library",
-                "description": "Core execution runtime and utilities",
-                "evidence": ["No external library dependencies matched"]
+                "title": "No external dependencies declared",
+                "description": "No runtime dependencies were found in a manifest, and no well-known framework is imported.",
+                "evidence": ["Checked package.json / pyproject.toml / requirements.txt / setup.py / pom.xml / build.gradle"],
             })
-
         return detected

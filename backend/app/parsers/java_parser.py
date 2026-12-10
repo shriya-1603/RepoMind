@@ -38,6 +38,8 @@ class JavaParser:
                 "imports": self._extract_imports(root, source_code),
                 "inheritance": self._extract_inheritance(root, source_code),
                 "calls": self._extract_calls(root, source_code),
+                "package": self._package(root),
+                "var_types": self.extract_var_types(root),
             }
         except Exception as e:
             return {"error": f"Failed to parse {file_path}: {str(e)}", "file": file_path}
@@ -45,6 +47,12 @@ class JavaParser:
     # ------------------------------------------------------------------
     # Extraction helpers
     # ------------------------------------------------------------------
+
+    def _package(self, root) -> str:
+        for c in root.children:
+            if c.type == "package_declaration":
+                return self._text(c).replace("package", "", 1).strip().rstrip(";").strip()
+        return ""
 
     def _text(self, node) -> str:
         return node.text.decode("utf-8") if node.text else ""
@@ -102,14 +110,55 @@ class JavaParser:
                     methods.append({
                         "name": name,
                         "line": node.start_point[0] + 1,
+                        "end_line": node.end_point[0] + 1,
                         "params": params,
                         "decorators": [],
+                        "classname": self._enclosing_class(node),
                     })
             for child in node.children:
                 traverse(child)
 
         traverse(root)
         return methods
+
+    def _enclosing_class(self, node) -> str:
+        p = node.parent
+        while p is not None:
+            if p.type in ("class_declaration", "interface_declaration", "enum_declaration", "record_declaration"):
+                for c in p.children:
+                    if c.type == "identifier":
+                        return self._text(c)
+            p = p.parent
+        return ""
+
+    def extract_var_types(self, root) -> Dict[str, str]:
+        """Declared type of each field, parameter and local variable name in the
+        file (file-wide, last one wins). Used to resolve `x.method()` calls."""
+        types: Dict[str, str] = {}
+
+        def type_name(t) -> str:
+            txt = self._text(t)
+            return txt.split("<")[0].split(".")[-1].strip()
+
+        def traverse(node):
+            if node.type in ("field_declaration", "local_variable_declaration"):
+                t = node.child_by_field_name("type")
+                if t is not None:
+                    for c in node.children:
+                        if c.type == "variable_declarator":
+                            nm = c.child_by_field_name("name")
+                            if nm is not None:
+                                types[self._text(nm)] = type_name(t)
+            elif node.type in ("formal_parameter", "spread_parameter"):
+                t = node.child_by_field_name("type")
+                nm = node.child_by_field_name("name")
+                if t is not None and nm is not None:
+                    types[self._text(nm)] = type_name(t)
+            for c in node.children:
+                traverse(c)
+
+        traverse(root)
+        return types
 
     def _extract_formal_params(self, params_node) -> List[str]:
         params = []
@@ -169,17 +218,33 @@ class JavaParser:
 
     def _extract_calls(self, root, source_code: str) -> List[Dict[str, Any]]:
         calls = []
-        seen: set = set()
 
         def traverse(node):
             if node.type == "method_invocation":
-                # Find the method name (identifier after the dot, or standalone)
-                idents = [c for c in node.children if c.type == "identifier"]
-                if idents:
-                    name = self._text(idents[-1])
-                    if name not in seen:
-                        calls.append({"name": name, "line": node.start_point[0] + 1})
-                        seen.add(name)
+                # One entry per call site; `obj.m()` keeps its receiver so the
+                # call can be resolved through obj's declared type.
+                nm = node.child_by_field_name("name")
+                obj = node.child_by_field_name("object")
+                if nm is not None:
+                    call = {"name": self._text(nm), "line": node.start_point[0] + 1}
+                    if obj is None:
+                        call["type"] = "identifier"
+                    else:
+                        call["type"] = "attribute"
+                        if obj.type == "this":
+                            call["receiver"] = "this"
+                        elif obj.type == "super":
+                            call["receiver"] = "super"
+                        elif obj.type == "identifier":
+                            call["receiver"] = self._text(obj)
+                        else:
+                            call["receiver"] = "<expr>"
+                    calls.append(call)
+            elif node.type == "object_creation_expression":
+                t = node.child_by_field_name("type")
+                if t is not None:
+                    calls.append({"name": self._text(t).split("<")[0].split(".")[-1],
+                                  "line": node.start_point[0] + 1, "type": "identifier", "constructor": True})
             for child in node.children:
                 traverse(child)
 

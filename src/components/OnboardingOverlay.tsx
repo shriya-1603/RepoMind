@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Map, HelpCircle, Eye, GitMerge, X } from 'lucide-react';
+import { Map, Eye, GitMerge, X } from 'lucide-react';
 
 interface OnboardingOverlayProps {
   onClose?: () => void;
@@ -48,7 +48,7 @@ export const OnboardingOverlay: React.FC<OnboardingOverlayProps> = ({ onClose })
 
             <div className="space-y-4 text-slate-350 text-xs leading-relaxed">
               <p>
-                RepoMind reconstructs codebase structures into a spatial map of subsystems. Here is how you can walk through the system:
+                The explorer is a map of your repository built from its real imports and calls. It works one level at a time:
               </p>
 
               <div className="grid gap-3 pt-2">
@@ -57,8 +57,8 @@ export const OnboardingOverlay: React.FC<OnboardingOverlayProps> = ({ onClose })
                     <Map size={13} />
                   </div>
                   <div>
-                    <h4 className="font-semibold text-slate-200 mb-0.5">Explore Subsystems</h4>
-                    <p>Each block represents a major architectural area. Click on a block to read its purpose, entry points, and dependencies.</p>
+                    <h4 className="font-semibold text-slate-200 mb-0.5">Folders, left to right</h4>
+                    <p>Each card is a folder or file. Code that mostly uses other code sits on the left; shared code that others rely on sits on the right. Click a folder to open it.</p>
                   </div>
                 </div>
 
@@ -67,8 +67,8 @@ export const OnboardingOverlay: React.FC<OnboardingOverlayProps> = ({ onClose })
                     <Eye size={13} />
                   </div>
                   <div>
-                    <h4 className="font-semibold text-slate-200 mb-0.5">Drill-Down to Files</h4>
-                    <p>Expand a subsystem chevron to see its files emerge in a clean structured grid inside the block. Viewport zooms in automatically.</p>
+                    <h4 className="font-semibold text-slate-200 mb-0.5">Files and functions</h4>
+                    <p>Click a file to see what it defines, what it imports and what imports it. Click a function to see its callers and callees. Use the breadcrumbs or Back to go up.</p>
                   </div>
                 </div>
 
@@ -77,8 +77,8 @@ export const OnboardingOverlay: React.FC<OnboardingOverlayProps> = ({ onClose })
                     <GitMerge size={13} />
                   </div>
                   <div>
-                    <h4 className="font-semibold text-slate-200 mb-0.5">Spotlight Dependency Flows</h4>
-                    <p>Select a file node to isolate it. Direct dependency imports and calls stay bright while the rest of the map fades away.</p>
+                    <h4 className="font-semibold text-slate-200 mb-0.5">Follow the links</h4>
+                    <p>Hover a card to light up its links: orange is what it uses, blue is what uses it. Tests and config files are hidden until you turn them on.</p>
                   </div>
                 </div>
               </div>

@@ -4,58 +4,63 @@ from app.services.repository_intelligence.generators.base_generator import BaseG
 
 logger = logging.getLogger(__name__)
 
+
 class ExecutionFlowGenerator(BaseGenerator):
-    """Reconstructs the execution flow sequence from AST functions and call graph indicators."""
+    """The runtime path, built only from real FUNCTION_CALLS_FUNCTION chains.
+
+    Order of preference:
+      1. an entry point the project declares (package.json bin/main,
+         [project.scripts], Cargo binary) or a `main` function;
+      2. an entry file found by name (main.ts, app.py, cli.py…);
+      3. for libraries: the longest path from a public function that nothing
+         else in the package calls — labelled as such.
+    """
 
     output_key = "executionFlow"
 
     def generate(self, facts: Dict[str, Any], context: Dict[str, Any] = None) -> Dict[str, Any]:
-        phases = [
-            ("Dependency Initialization", ["init", "setup", "prepare", "load_config"]),
-            ("Model / Resource Loading", ["load_model", "compile", "checkpoint", "download"]),
-            ("Entrypoint", ["main", "run", "app", "start"]),
-            ("Core Execution", ["execute", "predict", "process", "inference", "forward"]),
-            ("Configuration", ["config", "settings", "parse_args"]),
-            ("Preprocessing", ["crop", "align", "preprocess", "detect"]),
-            ("Output Generation", ["save", "render", "stitch", "output"])
-        ]
+        entry_points = facts.get("entrypoints") or []
+        entry_chains = facts.get("entry_chains") or {}
+        call_chains = facts.get("call_chains") or {}
 
-        flow_steps = []
-        all_functions = facts.get("functions") or []
-
-        for phase_name, keywords in phases:
-            for fn in all_functions:
-                fn_name = fn.get("name") or ""
-                fn_name_lower = fn_name.lower()
-                file_path = fn.get("file_path") or ""
-                file_name = file_path.split("/")[-1]
-                
-                if not any(step["step"].startswith(phase_name) for step in flow_steps):
-                    if any(kw in fn_name_lower for kw in keywords):
-                        flow_steps.append({
-                            "step": f"{phase_name} → {fn_name}()",
-                            "evidence": [f"AST function definition found in {file_name}"],
-                        })
-                        break
-
-        total_phases = len(phases)
-        matched_phases = len(flow_steps)
-        calc_conf = int((matched_phases / total_phases) * 100) if total_phases > 0 else 0
-        
-        if matched_phases >= 4:
-            calc_conf = min(95, max(75, calc_conf))
-            flow = flow_steps
-            reconstructed = True
-        else:
-            flow = [{
-                "step": "Dominant runtime path could not be reconstructed with high confidence.",
-                "evidence": ["Call graph connectivity and phase matching coverage is below the 70% threshold."]
+        for ep in entry_points:
+            path = ep.get("path_abs") or ep.get("path") or ""
+            fn = ep.get("function")
+            chain = [c for c in (entry_chains.get(f"{path}::{fn or ''}") or call_chains.get(path) or []) if c]
+            if len(chain) < 2:
+                continue
+            file_name = path.split("/")[-1]
+            start = f"{file_name}" + (f" · {fn}()" if fn else "")
+            steps: List[Dict[str, Any]] = [{
+                "step": f"Entry point → {start}",
+                "evidence": [ep.get("description") or f"{file_name} is an entry file"],
             }]
-            calc_conf = 30
-            reconstructed = False
+            prev = start
+            for c in chain[1:] if fn and chain and chain[0].rstrip("()") == fn else chain:
+                steps.append({"step": f"Calls → {c}", "evidence": [f"Call edge from {prev}"]})
+                prev = c
+            return {"flow": steps, "confidence": 85, "reconstructed": True}
+
+        public = facts.get("public_chain") or {}
+        chain = public.get("chain") or []
+        if len(chain) >= 2:
+            path = public.get("path", "")
+            steps = [{
+                "step": f"Library entry → {chain[0]} in {path.split('/')[-1]}",
+                "evidence": ["No runtime entry point is declared; this is the longest call path that starts at a "
+                             "function nothing else in the package calls (a public entry)."],
+            }]
+            prev = chain[0]
+            for c in chain[1:]:
+                steps.append({"step": f"Calls → {c}", "evidence": [f"Call edge from {prev}"]})
+                prev = c
+            return {"flow": steps, "confidence": 60, "reconstructed": True}
 
         return {
-            "flow": flow,
-            "confidence": calc_conf,
-            "reconstructed": reconstructed
+            "flow": [{
+                "step": "No runtime path could be traced.",
+                "evidence": ["No declared entry point, main function or public call chain was found in the call graph."],
+            }],
+            "confidence": 30,
+            "reconstructed": False,
         }

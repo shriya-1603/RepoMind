@@ -5,8 +5,16 @@ import {
   BookOpen, Code2, Cpu, TestTube, Shield, Send, Sparkles, Layers, ArrowRight, Loader2
 } from 'lucide-react';
 import GlassCard from '../components/GlassCard';
-import { mockOnboardingSteps } from '../data/mockRepositoryData';
-import type { OnboardingStep } from '../data/mockRepositoryData';
+
+interface OnboardingStep {
+  id: string;
+  title: string;
+  icon: string;
+  content: string;
+  keyFiles: string[];
+  codeSnippet?: string;
+  readTime?: string;
+}
 import { useRepo } from '../contexts/RepoContext';
 import { useRepositorySummaryReal } from '../hooks/useRepositorySummaryReal';
 
@@ -387,7 +395,7 @@ const AIOnboarding: React.FC = () => {
       }
       return [];
     }
-    return mockOnboardingSteps;
+    return [];
   }, [analysisId, architectSummary]);
 
   const currentStep = steps[stepIdx];
@@ -832,11 +840,6 @@ const AIOnboarding: React.FC = () => {
           </div>
 
           {/* Mock/Real Data Source Indicator */}
-          {architectSummary.data.source === 'mock' && (
-            <div className="text-[9px] text-slate-600 text-center font-mono">
-              Data source: 📋 Mock Fallback
-            </div>
-          )}
         </motion.div>
       )}
 

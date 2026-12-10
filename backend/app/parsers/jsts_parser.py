@@ -1,8 +1,10 @@
 """Tree-sitter JavaScript/TypeScript parser for extracting code structure.
 
 Handles .js, .jsx, .ts, .tsx files using the appropriate tree-sitter grammar.
+Flow-typed .js files are parsed with the TypeScript grammar after a light rewrite.
 """
 
+import re
 from typing import Dict, List, Optional, Any
 
 try:
@@ -28,11 +30,61 @@ _CLASS_TYPES = {
 _FUNCTION_TYPES = {
     "function_declaration",
     "function",
+    "function_expression",
+    "generator_function",
+    "generator_function_declaration",
     "arrow_function",
     "method_definition",
     "function_signature",        # TS interface method
     "abstract_method_signature", # TS
 }
+
+# Words that can never be a function name. Error recovery on code the grammar
+# can't read (e.g. Flow types) used to produce "functions" called if/for/return.
+_RESERVED = {
+    "if", "else", "for", "while", "do", "switch", "case", "default", "return", "break",
+    "continue", "try", "catch", "finally", "throw", "new", "delete", "typeof", "instanceof",
+    "void", "in", "of", "var", "let", "const", "function", "class", "extends", "super",
+    "this", "import", "export", "yield", "await", "with", "debugger", "null", "true", "false",
+}
+
+# Flow (used by React and other Meta projects) is close enough to TypeScript that, after a
+# few line-preserving rewrites of Flow-only syntax, the TypeScript grammar parses it.
+_FLOW_FN_TYPE = re.compile(r'(?<=[(:|,=<?]) ?(\s*)([A-Z][\w$]*(?:<[^<>()=]*>)?|mixed|void|string|number|boolean)(\s*)=>')
+
+
+def _deflow(code: str) -> str:
+    """Rewrite Flow-only type syntax into TypeScript syntax. Never adds or removes
+    newlines, so line numbers stay exact."""
+    code = code.replace("{|", "{ ").replace("|}", " }")
+    code = re.sub(r"(:\s*)\?(?=[A-Za-z_$({\[])", r"\1 ", code)            # x: ?T
+    code = re.sub(r"([<,|(]\s*)\?(?=[A-Za-z_$({\[])", r"\1 ", code)       # Array<?T>
+    code = re.sub(r"\bimport typeof\b", "import type", code)
+    code = re.sub(r"\b(export\s+)?opaque type\b", lambda m: (m.group(1) or "") + "type", code)
+    code = code.replace("%checks", "")
+    code = code.replace("(void)", "()")
+    code = re.sub(r"\bmixed\b", "unknown", code)
+    def _fn_type(m):
+        # "(x): R => body" is an arrow function's return type, not a Flow function type
+        before = code[:m.start()].rstrip()
+        if before.endswith(":") and before[:-1].rstrip().endswith(")"):
+            return m.group(0)
+        return f"{m.group(1)}(_: {m.group(2)}){m.group(3)}=>"
+    code = _FLOW_FN_TYPE.sub(_fn_type, code)  # A => B  →  (_: A) => B
+    code = re.sub(r"<([A-Z][\w$]*):", r"<\1 extends", code)                 # <T: Bound>
+    return code
+
+
+def _error_count(root) -> int:
+    n, stack = 0, [root]
+    while stack:
+        x = stack.pop()
+        if x.type == "ERROR" or x.is_missing:
+            n += 1
+        if x.has_error:
+            stack.extend(x.children)
+    return n
+
 
 # Import node types
 _IMPORT_TYPES = {
@@ -60,6 +112,31 @@ class JSTSParser:
         lang = Language(lang_capsule)
         self._parser = ts.Parser()
         self._parser.language = lang
+        # Plain .js files may be Flow-typed: keep TS grammars to retry with
+        self._fallbacks = []
+        if language == "javascript":
+            for capsule in (tst.language_tsx(), tst.language_typescript()):
+                fp = ts.Parser()
+                fp.language = Language(capsule)
+                self._fallbacks.append(fp)
+
+    def _parse(self, source_code: str):
+        """Parse; for JavaScript with syntax errors (often Flow types), also try the
+        TypeScript grammars on a Flow→TS rewrite and keep whichever tree has the
+        fewest errors."""
+        tree = self._parser.parse(source_code.encode("utf-8"))
+        if not self._fallbacks or not tree.root_node.has_error:
+            return tree, source_code
+        best = (_error_count(tree.root_node), tree, source_code)
+        rewritten = _deflow(source_code)
+        for fp in self._fallbacks:
+            t = fp.parse(rewritten.encode("utf-8"))
+            e = _error_count(t.root_node)
+            if e < best[0]:
+                best = (e, t, rewritten)
+                if e == 0:
+                    break
+        return best[1], best[2]
 
     # ------------------------------------------------------------------
     # Public
@@ -73,7 +150,7 @@ class JSTSParser:
             return {"error": f"Failed to read {file_path}: {str(e)}", "file": file_path}
 
         try:
-            tree = self._parser.parse(source_code.encode("utf-8"))
+            tree, source_code = self._parse(source_code)
             root = tree.root_node
             return {
                 "file": file_path,
@@ -101,13 +178,19 @@ class JSTSParser:
         def traverse(node, depth: int = 0):
             if node.type in _FUNCTION_TYPES:
                 name = self._get_function_name(node)
-                if name and name not in seen:
-                    seen.add(name)
+                # Every definition is kept (same-named functions get distinct ids later)
+                key = (name, node.start_point[0])
+                if name and key not in seen and name not in _RESERVED:
+                    seen.add(key)
                     functions.append({
                         "name": name,
                         "line": node.start_point[0] + 1,
+                        # End line lets calls be credited to the function that
+                        # actually contains them.
+                        "end_line": node.end_point[0] + 1,
                         "params": self._get_params(node),
                         "decorators": [],
+                        "classname": self._enclosing_class_name(node) if node.type == "method_definition" else "",
                     })
             for child in node.children:
                 traverse(child, depth + 1)
@@ -115,23 +198,56 @@ class JSTSParser:
         traverse(root)
         return functions
 
+    def _enclosing_class_name(self, node) -> str:
+        p = node.parent
+        while p is not None:
+            if p.type in _CLASS_TYPES:
+                for c in p.children:
+                    if c.type in ("identifier", "type_identifier"):
+                        return self._text(c)
+                return ""
+            p = p.parent
+        return ""
+
     def _get_function_name(self, node) -> Optional[str]:
         """Extract the name of a function/method node."""
         # function_declaration → look for identifier child
         # method_definition → first identifier child
         # arrow_function assigned to variable: handled via parent in lexical_declaration
-        for child in node.children:
-            if child.type == "identifier":
-                return self._text(child)
-            if child.type == "property_identifier":
-                return self._text(child)
-        # For arrow functions inside variable declarations the name is on the parent
-        if node.type == "arrow_function" and node.parent:
+        # An arrow function's own identifier child is its parameter (x => …), never
+        # its name, so arrows are named only from where they are assigned.
+        if node.type != "arrow_function":
+            for child in node.children:
+                if child.type == "identifier":
+                    return self._text(child)
+                if child.type == "property_identifier":
+                    return self._text(child)
+        # Anonymous function / arrow: the name is on the parent
+        if node.type in ("arrow_function", "function", "function_expression") and node.parent:
             p = node.parent
             if p.type in ("variable_declarator",):
                 for c in p.children:
                     if c.type == "identifier":
                         return self._text(c)
+            # res.send = function () {}  /  exports.foo = () => {}
+            if p.type == "assignment_expression":
+                left = p.child_by_field_name("left")
+                if left is not None and left.type == "member_expression":
+                    prop = left.child_by_field_name("property")
+                    if prop is not None:
+                        return self._text(prop)
+                if left is not None and left.type == "identifier":
+                    return self._text(left)
+            # { foo: function () {} }  /  { foo: () => {} }
+            if p.type == "pair":
+                key = p.child_by_field_name("key")
+                if key is not None:
+                    return self._text(key).strip("'\"")
+            # class Foo { handler = () => {} }
+            if p.type in ("public_field_definition", "field_definition"):
+                prop = p.child_by_field_name("name") or p.child_by_field_name("property")
+                if prop is not None:
+                    return self._text(prop)
         return None
 
     def _get_params(self, node) -> List[str]:
@@ -205,6 +321,46 @@ class JSTSParser:
                         "module": module,
                         "names": names,
                     })
+            elif node.type == "export_statement":
+                # export { a } from './x'  /  export * from './x'
+                module = ""
+                names = []
+                for child in node.children:
+                    if child.type == "string":
+                        module = self._text(child).strip("\"'`")
+                    elif child.type == "export_clause":
+                        for spec in child.children:
+                            if spec.type == "export_specifier":
+                                for sub in spec.children:
+                                    if sub.type in ("identifier", "property_identifier"):
+                                        names.append(self._text(sub))
+                                        break
+                if module:
+                    imports.append({"type": "reexport", "module": module, "names": names})
+            elif node.type == "call_expression" and node.children:
+                # require('./x')  /  import('./x')
+                fn = node.children[0]
+                if (fn.type == "identifier" and self._text(fn) == "require") or fn.type == "import":
+                    args = node.child_by_field_name("arguments")
+                    first = None
+                    if args is not None:
+                        first = next((c for c in args.children if c.type not in ("(", ")", ",")), None)
+                    if first is not None and first.type == "string":
+                        names = []
+                        decl = node.parent
+                        if decl is not None and decl.type == "variable_declarator":
+                            target = decl.child_by_field_name("name")
+                            if target is not None and target.type == "identifier":
+                                names = [self._text(target)]
+                            elif target is not None and target.type == "object_pattern":
+                                for c in target.children:
+                                    if c.type == "shorthand_property_identifier_pattern":
+                                        names.append(self._text(c))
+                        imports.append({
+                            "type": "require" if fn.type == "identifier" else "dynamic_import",
+                            "module": self._text(first).strip("\"'`"),
+                            "names": names,
+                        })
             for child in node.children:
                 traverse(child)
 
@@ -269,16 +425,28 @@ class JSTSParser:
                 fn_node = node.children[0] if node.children else None
                 if fn_node:
                     name = None
+                    receiver = None
                     if fn_node.type == "identifier":
                         name = self._text(fn_node)
                     elif fn_node.type == "member_expression":
-                        # last identifier after dot
-                        for sub in fn_node.children:
-                            if sub.type in ("identifier", "property_identifier"):
-                                name = self._text(sub)
-                    if name and name not in seen and not name[0].isupper():
-                        calls.append({"name": name, "line": node.start_point[0] + 1})
-                        seen.add(name)
+                        obj = fn_node.child_by_field_name("object")
+                        prop = fn_node.child_by_field_name("property")
+                        if prop is not None:
+                            name = self._text(prop)
+                        if obj is not None and obj.type in ("identifier", "this"):
+                            receiver = self._text(obj)
+                        elif obj is not None:
+                            receiver = "<expr>"
+                    line = node.start_point[0] + 1
+                    # One entry per call site (deduplicating by name alone kept
+                    # only the first caller of each function in a file).
+                    key = (name, receiver, line)
+                    if name and key not in seen and name != "require":
+                        if receiver is None:
+                            calls.append({"name": name, "line": line, "type": "identifier"})
+                        else:
+                            calls.append({"name": name, "line": line, "type": "attribute", "receiver": receiver})
+                        seen.add(key)
             for child in node.children:
                 traverse(child)
 

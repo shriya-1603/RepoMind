@@ -1,46 +1,49 @@
-import re
 from typing import Dict, Any
 from app.services.repository_intelligence.generators.base_generator import BaseGenerator
+from app.services.repository_intelligence.facts.manifest_facts import readme_summary, readme_tagline, readme_title
+
 
 class PurposeGenerator(BaseGenerator):
-    """Generates the primary briefing text explaining what the repository is, its goals, and architecture."""
+    """What the repository is, in the project's own words: the manifest
+    description and the README's opening prose (badges, HTML and language
+    bars stripped). No template sentence is prepended."""
 
     output_key = "projectPurpose"
     requires = ["domain"]
 
     def generate(self, facts: Dict[str, Any], context: Dict[str, Any] = None) -> Dict[str, Any]:
+        manifest = facts.get("manifest") or {}
         readme = facts.get("readme") or ""
-        
-        # Pull domain archetype from context
-        domain_info = (context or {}).get("domain") or {}
-        domain = domain_info.get("domain", "cli_tool")
 
-        # Extract 2-3 sentences of introduction from README
-        clean_lines = []
-        for line in readme.split("\n"):
-            line = line.strip()
-            if not line or line.startswith(("#", "!", "[", "<")):
-                continue
-            line_clean = re.sub(r'\[.*?\]\(.*?\)', '', line)
-            line_clean = re.sub(r'`', '', line_clean)
-            clean_lines.append(line_clean)
-            if len(clean_lines) >= 3:
-                break
-        
-        intro_text = " ".join(clean_lines) if clean_lines else "This repository coordinates software engineering orchestration and logic layers."
+        parts, evidence = [], []
+        description = (manifest.get("description") or "").strip()
+        if description:
+            parts.append(description.rstrip(".") + ".")
+            evidence.append(f"Description in {manifest.get('description_source', 'manifest')}")
 
-        if domain == "data_processing":
-            summary = f"This framework implements advanced model pipelines and data processing workloads. {intro_text}"
-        elif domain == "web_service":
-            summary = f"This application implements a high-performance web endpoint and service routing structure. {intro_text}"
-        else:
-            summary = f"This program provides standard command-line routines and utility executors. {intro_text}"
+        if not description:
+            title = readme_title(readme)
+            if title:
+                parts.append(title.rstrip(".") + ".")
+                evidence.append("README title")
+        tagline = readme_tagline(readme)
+        intro = readme_summary(readme)
+        for text, label in ((tagline, "README tagline"), (intro, "README introduction")):
+            if text and not any(text.lower()[:40] in p.lower() for p in parts):
+                parts.append(text if text.endswith((".", "!", "?")) else text + ".")
+                evidence.append(label)
 
-        summary = re.sub(r'\s+', ' ', summary).strip()
+        if not parts:
+            return {
+                "title": "Project Purpose & Core Goals",
+                "description": "The repository has no README introduction or manifest description to say what it is for.",
+                "confidence": 20,
+                "evidence": ["No manifest description or README prose found"],
+            }
 
         return {
             "title": "Project Purpose & Core Goals",
-            "description": summary,
-            "confidence": 90,
-            "evidence": ["Readme introduction segment extracted and parsed"]
+            "description": " ".join(parts[:3]),
+            "confidence": 90 if description else 75,
+            "evidence": evidence,
         }

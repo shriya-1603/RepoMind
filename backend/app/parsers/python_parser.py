@@ -73,11 +73,14 @@ class PythonParser:
                 func_data = {
                     "name": None,
                     "line": child.start_point[0] + 1,
+                    "end_line": child.end_point[0] + 1,
                     "params": [],
                     "param_types": {},
                     "return_type": None,
                     "decorators": [],
-                    "local_assignments": []
+                    "local_assignments": [],
+                    "docstring": "",
+                    "body_snippet": "",
                 }
                 if parent_class:
                     func_data["classname"] = parent_class
@@ -95,6 +98,9 @@ class PythonParser:
                         dec_text = subchild.text.decode("utf-8").strip()
                         func_data["decorators"].append(dec_text)
                     elif subchild.type == "block":
+                        func_data["docstring"] = self._extract_docstring(subchild)
+                        body_text = subchild.text.decode("utf-8") if hasattr(subchild, 'text') else ""
+                        func_data["body_snippet"] = body_text[:400].strip()
                         func_data["local_assignments"] = self._extract_local_assignments(subchild, source_code)
                         func_data["type_narrowings"] = self._extract_type_narrowings(subchild, source_code)
                         if not func_data.get("return_type"):
@@ -180,8 +186,10 @@ class PythonParser:
                 class_data = {
                     "name": None,
                     "line": child.start_point[0] + 1,
+                    "end_line": child.end_point[0] + 1,
                     "bases": [],
                     "methods": [],
+                    "docstring": "",
                 }
                 
                 for subchild in child.children:
@@ -190,6 +198,7 @@ class PythonParser:
                     elif subchild.type == "argument_list":
                         class_data["bases"] = self._extract_bases(subchild, source_code)
                     elif subchild.type == "block":
+                        class_data["docstring"] = self._extract_docstring(subchild)
                         class_data["methods"] = self._extract_methods_in_block(
                             subchild, source_code
                         )
@@ -234,20 +243,19 @@ class PythonParser:
                 import_data = {"type": "import", "module": None, "names": []}
                 child_text = child.text.decode("utf-8")
                 
-                # Parse "import X" or "import X as Y" statements
+                # Parse "import X", "import X as Y" and "import X, Y" statements
+                # (one entry per module; previously only the last one was kept)
                 if "import" in child_text:
-                    parts = child_text.split("import")[1].strip().split(",")
+                    parts = child_text.split("import", 1)[1].strip().split(",")
                     for part in parts:
                         part = part.strip()
+                        if not part:
+                            continue
                         if " as " in part:
-                            module, alias = part.split(" as ")
-                            import_data["module"] = module.strip()
-                            import_data["names"].append(alias.strip())
+                            module, alias = part.split(" as ", 1)
+                            imports.append({"type": "import", "module": module.strip(), "names": [alias.strip()]})
                         else:
-                            import_data["module"] = part
-                
-                if import_data["module"]:
-                    imports.append(import_data)
+                            imports.append({"type": "import", "module": part, "names": []})
             
             elif child.type == "import_from_statement":
                 import_data = {"type": "from", "module": None, "names": []}
@@ -273,7 +281,9 @@ class PythonParser:
                 if import_data["module"]:
                     imports.append(import_data)
             
-            elif child.type == "block":
+            elif child.child_count:
+                # Imports nested in functions, classes, `if TYPE_CHECKING:` and
+                # try/except blocks are real dependencies too.
                 imports.extend(self._extract_imports_simple(child, source_code))
         
         return imports
@@ -346,6 +356,29 @@ class PythonParser:
         
         traverse_for_calls(node)
         return calls
+
+    def _extract_docstring(self, block_node) -> str:
+        """Extract the docstring from a function/class block node.
+
+        In Python's AST a docstring is the first statement of a block when
+        that statement is a bare string literal (expression_statement containing
+        a string node).
+        """
+        try:
+            for child in block_node.children:
+                if child.type == "expression_statement":
+                    for grandchild in child.children:
+                        if grandchild.type == "string":
+                            raw = grandchild.text.decode("utf-8")
+                            # Strip surrounding triple/single quotes
+                            for q in ('"""', "'''", '"', "'"):
+                                if raw.startswith(q) and raw.endswith(q) and len(raw) > 2 * len(q):
+                                    return raw[len(q):-len(q)].strip()
+                            return raw.strip()
+                    break  # Only the first statement can be a docstring
+        except Exception:
+            pass
+        return ""
 
     def _extract_methods_in_block(self, block_node, source_code: str) -> List[str]:
         """Extract method names from a class block."""

@@ -60,7 +60,7 @@ def extract_git_history(repo_path: str, max_commits: int = 100) -> List[Dict[str
 
         # Extract file status changes
         files_data = {}
-        status_raw = _run_git(["show", "--name-status", "--format=", full_hash], cwd=repo_path)
+        status_raw = _run_git(["show", "--no-renames", "--name-status", "--format=", full_hash], cwd=repo_path)
         for s_line in status_raw.splitlines():
             if not s_line.strip():
                 continue

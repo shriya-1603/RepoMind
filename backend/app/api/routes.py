@@ -1,25 +1,17 @@
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 from typing import Any, Optional
 from app.models.schemas import (
     AnalyzeRepoRequest,
     AnalyzeRepoResponse,
     AnalysisStatusResponse,
-    RepoSummaryResponse,
-    GraphResponse,
-    ImpactAnalysisResponse,
     ImpactAnalysisRealResponse,
     ChangeSimulationRequest,
-    ChangeSimulationResponse,
     ChangeSimulationRealResponse,
-    SemanticSearchResponse,
     RepositorySummaryReal,
     RepositoryActivityResponse,
     AnalysisMetrics,
 )
-from app.services.mock_data import enqueue_analysis, get_status, get_analysis_result, build_impact_real_payload, build_repository_summary_payload
-from app.services.repo_service import import_repository, list_repositories, get_repository
-from app.models.schemas import RepositoryMetadata, RepositoriesListResponse
 from app.services.git_metadata_service import extract_git_metadata, store_git_metadata, get_git_metadata
 import logging
 import subprocess
@@ -30,43 +22,61 @@ from app.services.parser_service import ParserService
 from app.graph.neo4j_client import Neo4jClient
 from app.services.graph_service import GraphService
 from app.services.repository_architect import RepositoryArchitectService
+from app.api.auth_routes import get_optional_user
+from app.services import user_store
+from app.core.config import settings
+from app.core.rate_limit import analysis_rate_limiter
+from app.core.url_policy import RepoUrlError, validate_repo_url
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
-@router.post('/repositories/import', response_model=RepositoryMetadata)
-def repositories_import(payload: dict) -> RepositoryMetadata:
-    url = payload.get('url')
-    branch = payload.get('branch')
-    if not url:
-        raise HTTPException(status_code=400, detail='Missing repository URL')
+def _client_ip(request: Request) -> str:
+    return request.client.host if request.client else 'unknown'
+
+
+def _enforce_analysis_limits(request: Request, user: Optional[dict]) -> None:
+    """Gate the endpoints that clone and parse a repository.
+
+    Optionally requires sign-in, then applies a per-user (or, when signed
+    out, a stricter per-IP) rate limit shared across API processes.
+    """
+    if user is None and settings.require_auth_for_analysis:
+        raise HTTPException(status_code=401, detail='Sign in to analyze a repository.')
+    if user is not None:
+        key, limit = f"user:{user['id']}", settings.rate_limit_user
+    else:
+        key, limit = f'ip:{_client_ip(request)}', settings.rate_limit_anonymous
+    allowed, retry_after = analysis_rate_limiter.hit(key, limit, settings.rate_limit_window_s)
+    if not allowed:
+        raise HTTPException(
+            status_code=429,
+            detail='Too many analyses started. Please try again later.'
+                   + ('' if user else ' Signing in raises the limit.'),
+            headers={'Retry-After': str(retry_after)},
+        )
+
+
+def _record_for_user(user: dict, **kwargs: Any) -> None:
+    """Attach a repository to the signed-in user's profile. Never fails the request."""
     try:
-        meta = import_repository(url, branch)
-        return RepositoryMetadata(**meta)
-    except Exception as e:
-        raise HTTPException(status_code=400, detail=str(e))
-
-
-@router.get('/repositories', response_model=RepositoriesListResponse)
-def repositories_list() -> RepositoriesListResponse:
-    repos = list_repositories()
-    return RepositoriesListResponse(repositories=repos)
-
-
-@router.get('/repositories/{repo_id}', response_model=RepositoryMetadata)
-def repositories_get(repo_id: str) -> RepositoryMetadata:
-    repo = get_repository(repo_id)
-    if not repo:
-        raise HTTPException(status_code=404, detail='Repository not found')
-    return RepositoryMetadata(**repo)
+        user_store.record_repo(user['id'], **kwargs)
+    except Exception:
+        logger.exception('Failed to record repository for user %s', user.get('id'))
 
 
 @router.post('/analyze-local', response_model=AnalyzeRepoResponse)
-def analyze_local(payload: dict) -> AnalyzeRepoResponse:
+def analyze_local(payload: dict, request: Request, user: Optional[dict] = Depends(get_optional_user)) -> AnalyzeRepoResponse:
     """Analyze a local repository by absolute filesystem path.
     Input: { "path": "/absolute/path/to/repo", "name": "optional-name" }
+
+    Reads the server's own disk, so it is off unless REPOMIND_ALLOW_LOCAL=1
+    (local development only).
     """
+    if not settings.allow_local_analysis:
+        raise HTTPException(status_code=404, detail='Not found')
+    _enforce_analysis_limits(request, user)
     repo_path = payload.get('path', '').strip()
     if not repo_path or not os.path.isdir(repo_path):
         raise HTTPException(status_code=400, detail=f'Directory not found: {repo_path}')
@@ -90,16 +100,8 @@ def analyze_local(payload: dict) -> AnalyzeRepoResponse:
     except Exception as e:
         logger.error(f'[analyze-local] Neo4j error: {e}')
 
-    from app.services.mock_data import ANALYSIS_STORE, build_repo_summary, build_graph_payload, build_impact_payload, build_semantic_payload
-    ANALYSIS_STORE[analysis_id] = {
-        'repo_url': repo_path,
-        'status': 'complete',
-        'progress': 100,
-        'summary': build_repo_summary(repo_name),
-        'graph': build_graph_payload(),
-        'impact': build_impact_payload(),
-        'semantic': build_semantic_payload('What is the architecture?'),
-    }
+    if user:
+        _record_for_user(user, name=repo_name, url=repo_path, analysis_id=analysis_id)
 
     return AnalyzeRepoResponse(
         id=analysis_id,
@@ -109,9 +111,13 @@ def analyze_local(payload: dict) -> AnalyzeRepoResponse:
 
 
 @router.post('/analyze-repo', response_model=AnalyzeRepoResponse)
-def analyze_repo(request: AnalyzeRepoRequest) -> Any:
+def analyze_repo(request: AnalyzeRepoRequest, http_request: Request, user: Optional[dict] = Depends(get_optional_user)) -> Any:
     import time
-    repo_url_str = str(request.repo_url)
+    try:
+        repo_url_str = validate_repo_url(str(request.repo_url))
+    except RepoUrlError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    _enforce_analysis_limits(http_request, user)
     analysis_id = f'analysis-{uuid.uuid4().hex[:8]}'
     
     logger.info(f"[ANALYZE] stage=clone_started repo={repo_url_str}")
@@ -131,13 +137,32 @@ def analyze_repo(request: AnalyzeRepoRequest) -> Any:
             repo_path = os.path.join(temp_dir, "repo")
             start_clone = time.time()
             try:
+                # Recent commits with their file contents (needed for per-commit
+                # line stats), then the rest of the history without file contents.
+                # Commit and contributor counts need every commit: a plain
+                # 100-commit clone showed 100 commits / 10 contributors for repos
+                # with thousands of each.
                 clone_result = subprocess.run(
-                    ["git", "clone", "--depth", "100", "--single-branch", repo_url_str, repo_path],
+                    ["git", "clone", "--depth", "101", "--single-branch", repo_url_str, repo_path],
                     check=False,
                     capture_output=True,
                     text=True,
                     timeout=600,
                 )
+                if clone_result.returncode == 0:
+                    unshallow = subprocess.run(
+                        ["git", "fetch", "--quiet", "--filter=blob:none", "--unshallow"],
+                        cwd=repo_path,
+                        check=False,
+                        capture_output=True,
+                        text=True,
+                        timeout=600,
+                    )
+                    if unshallow.returncode != 0:
+                        logger.warning(
+                            "[ANALYZE] full history unavailable, using last 100 commits: %s",
+                            unshallow.stderr.strip()[:200],
+                        )
                 clone_duration = int((time.time() - start_clone) * 1000)
                 logger.info(f"[ANALYZE] stage=clone_completed duration={clone_duration}ms")
                 print(f"[ANALYZE] stage=clone_completed duration={clone_duration}ms")
@@ -208,11 +233,26 @@ def analyze_repo(request: AnalyzeRepoRequest) -> Any:
                 mp = os.path.join(repo_path, manifest_name)
                 if os.path.isfile(mp):
                     with open(mp, "r", encoding="utf-8", errors="ignore") as fh:
-                        manifest_content[manifest_name] = fh.read()[:4000]
+                        text = fh.read()
+                    if manifest_name == "package.json":
+                        # Keep only what describes the project; large "scripts"
+                        # sections used to push dependencies past the size cap.
+                        try:
+                            import json as _json
+                            pkg = _json.loads(text)
+                            keep = ("name", "description", "dependencies", "peerDependencies",
+                                    "devDependencies", "bin", "keywords", "main", "workspaces")
+                            text = _json.dumps({k: pkg[k] for k in keep if k in pkg})
+                        except Exception:
+                            pass
+                    manifest_content[manifest_name] = text[:40000]
             except Exception:
                 pass
 
         parsed_output["readme_content"] = readme_content
+        # Every manifest found during the scan (monorepos keep them in sub-folders)
+        for _rel, _text in (parsed_output.get("manifests") or {}).items():
+            manifest_content.setdefault(_rel, _text)
         parsed_output["manifest_content"] = manifest_content
 
         # Store graph in Neo4j
@@ -256,18 +296,6 @@ def analyze_repo(request: AnalyzeRepoRequest) -> Any:
     logger.info(f"[ANALYZE] stage=complete analysis_id={analysis_id}")
     print(f"[ANALYZE] stage=complete analysis_id={analysis_id}")
 
-    # Seed mock data store so UI doesn't crash on other endpoints
-    from app.services.mock_data import ANALYSIS_STORE, build_repo_summary, build_graph_payload, build_impact_payload, build_semantic_payload
-    ANALYSIS_STORE[analysis_id] = {
-        'repo_url': repo_url_str,
-        'status': 'complete',
-        'progress': 100,
-        'summary': build_repo_summary('ParsedRepo'),
-        'graph': build_graph_payload(),
-        'impact': build_impact_payload(),
-        'semantic': build_semantic_payload('What is the architecture?'),
-    }
-
     metrics = AnalysisMetrics(
         cloneTimeMs=clone_duration,
         parseTimeMs=parse_duration,
@@ -282,6 +310,12 @@ def analyze_repo(request: AnalyzeRepoRequest) -> Any:
         duplicatesRemoved=parsed_output.get("duplicates_removed")
     )
 
+    if user:
+        repo_display = repo_url_str.rstrip('/').removesuffix('.git')
+        _record_for_user(user, name='/'.join(repo_display.split('/')[-2:]) if is_remote else os.path.basename(repo_display),
+                         url=repo_url_str, analysis_id=analysis_id,
+                         file_count=parsed_output["summary"].get("files_parsed"))
+
     return AnalyzeRepoResponse(
         id=analysis_id,
         status='complete',
@@ -292,268 +326,239 @@ def analyze_repo(request: AnalyzeRepoRequest) -> Any:
 
 @router.get('/analysis-status/{analysis_id}', response_model=AnalysisStatusResponse)
 def analysis_status(analysis_id: str) -> AnalysisStatusResponse:
-    status_payload = get_status(analysis_id)
-    if not status_payload:
-        raise HTTPException(status_code=404, detail='Analysis not found')
-
-    return AnalysisStatusResponse(
-        id=analysis_id,
-        status=status_payload['status'],
-        progress=status_payload['progress'],
-        message=f"Analysis {status_payload['status']}.",
-    )
-
-
-@router.get('/repo-summary/{analysis_id}', response_model=RepoSummaryResponse)
-def repo_summary(analysis_id: str) -> RepoSummaryResponse:
-    item = get_analysis_result(analysis_id)
-    if not item:
-        raise HTTPException(status_code=404, detail='Analysis not found')
-    summary = item['summary']
-    return RepoSummaryResponse(**summary)
-
-
-@router.get('/graph/{analysis_id}', response_model=GraphResponse)
-def graph(analysis_id: str) -> GraphResponse:
+    """Analyses run synchronously, so one is complete once its graph exists."""
+    client = None
     try:
-        from app.graph.neo4j_client import Neo4jClient
-        from app.services.graph_service import GraphService
-
         client = Neo4jClient()
-        if client.test_connection():
-            svc = GraphService(client=client)
-            data = svc.get_graph_for_analysis(analysis_id)
+        if not client.test_connection():
+            raise HTTPException(status_code=503, detail='Graph database unavailable')
+        if not _analysis_exists(client, analysis_id):
+            raise HTTPException(status_code=404, detail='Analysis not found')
+    finally:
+        if client is not None:
             client.close()
-            if data and data.get('nodes'):
-                return GraphResponse(**data)
-    except Exception:
-        pass
+    return AnalysisStatusResponse(id=analysis_id, status='complete', progress=100, message='Analysis complete.')
 
-    item = get_analysis_result(analysis_id)
-    if not item:
-        raise HTTPException(status_code=404, detail='Analysis not found')
-    return GraphResponse(**item['graph'])
+
+def _analysis_exists(client: Neo4jClient, analysis_id: str) -> bool:
+    """True when the graph database holds any node for this analysis."""
+    rows = client.run_query(
+        "MATCH (n {analysis_id: $analysis_id}) RETURN n.analysis_id AS id LIMIT 1",
+        {"analysis_id": analysis_id},
+    )
+    return bool(rows)
+
+
+_GRAPH_CACHE_DIR = settings.storage_dir / 'graph_cache'
+_GRAPH_ID_RE = __import__('re').compile(r'^[A-Za-z0-9_-]{1,64}$')
+
+
+def _graph_cache_path(analysis_id: str, include_imports: bool, include_history: bool):
+    if not _GRAPH_ID_RE.match(analysis_id):
+        return None
+    return _GRAPH_CACHE_DIR / f"{analysis_id}-{int(include_imports)}{int(include_history)}.json.gz"
+
+
+def _gzip_graph_response(body_gz: bytes, request: Request):
+    """Serve a cached, already-gzipped graph. An analysis never changes after it
+    finishes, so the browser may keep it too."""
+    from fastapi.responses import Response
+    headers = {'Cache-Control': 'private, max-age=86400', 'Vary': 'Accept-Encoding'}
+    if 'gzip' in (request.headers.get('accept-encoding') or ''):
+        headers['Content-Encoding'] = 'gzip'
+        return Response(content=body_gz, media_type='application/json', headers=headers)
+    import gzip
+    return Response(content=gzip.decompress(body_gz), media_type='application/json', headers=headers)
 
 
 @router.get('/graph-real/{analysis_id}')
-def graph_real(analysis_id: str) -> Any:
+def graph_real(
+    analysis_id: str,
+    request: Request,
+    include_imports: bool = Query(False, description="Also return external module Import nodes"),
+    include_history: bool = Query(False, description="Also return files known only from git history"),
+) -> Any:
     """
-    Return real graph data from Neo4j for the given analysis_id.
-    Falls back to mock graph payload when Neo4j is unreachable or has no data.
+    Return graph data from Neo4j for the given analysis_id.
+    Unknown analyses return 404 and an unreachable database 503.
 
     Response shape:
       {
-        "source": "neo4j" | "mock",
+        "source": "neo4j",
         "nodes": [{"id", "type", "label", "metadata"}, ...],
         "edges": [{"id", "source", "target", "type"}, ...]
       }
     """
+    # Reading a large graph from Neo4j takes seconds; a finished analysis never
+    # changes, so the serialised result is kept on disk and reused.
+    cache_path = _graph_cache_path(analysis_id, include_imports, include_history)
+    if cache_path is not None and cache_path.exists():
+        try:
+            return _gzip_graph_response(cache_path.read_bytes(), request)
+        except OSError:
+            pass
+    client = None
     try:
-        from app.graph.neo4j_client import Neo4jClient
-        from app.services.graph_service import GraphService
-
         client = Neo4jClient()
         if not client.test_connection():
-            raise RuntimeError('Neo4j unreachable')
+            raise HTTPException(status_code=503, detail='Graph database unavailable')
 
         svc = GraphService(client=client)
-        data = svc.get_graph_for_analysis(analysis_id)
-        client.close()
+        data = svc.get_graph_for_analysis(analysis_id, include_imports=include_imports, include_history=include_history)
 
-        if data['nodes']:
+        if data and data.get('nodes'):
             logger.info("graph retrieved")
-            print("graph retrieved")
-            return {**data, 'source': 'neo4j'}
+            import gzip
+            import json as _json
+            body_gz = gzip.compress(_json.dumps({**data, 'source': 'neo4j'}, separators=(',', ':')).encode('utf-8'), compresslevel=5)
+            if cache_path is not None:
+                try:
+                    _GRAPH_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+                    tmp = cache_path.with_suffix('.tmp')
+                    tmp.write_bytes(body_gz)
+                    tmp.replace(cache_path)
+                except OSError as exc:
+                    logger.warning('graph cache write failed: %s', exc)
+            return _gzip_graph_response(body_gz, request)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.error('graph-real failed for %s: %s', analysis_id, exc)
+        raise HTTPException(status_code=503, detail='Graph database unavailable')
+    finally:
+        if client is not None:
+            client.close()
+    raise HTTPException(status_code=404, detail='Analysis not found')
 
-        # Neo4j connected but no nodes for this analysis – fall through to mock
-    except Exception:
-        pass
-
-    # ── Fallback: convert mock graph to the unified shape ──────────────────
-    item = get_analysis_result(analysis_id)
-    mock_graph = item.get('graph', {'nodes': [], 'edges': []}) if item else {'nodes': [], 'edges': []}
-
-    nodes = []
-    for n in mock_graph.get('nodes', []):
-        node_type = n.get('type', 'component')
-        nodes.append({
-            'id': n.get('id', ''),
-            'type': node_type,
-            'label': n.get('name', n.get('id', '')),
-            'metadata': {
-                'path': n.get('path', ''),
-                'linesOfCode': n.get('linesOfCode', 0),
-                'imports_count': n.get('importCount', 0),
-                'exports_count': n.get('exportCount', 0),
-                'complexity': n.get('complexity', 0),
-                'description': n.get('description', ''),
-                'exports': n.get('exports', []),
-                'blastRadius': n.get('blastRadius', []),
-                'lastModified': n.get('lastModified', ''),
-            },
-        })
-
-    edges = []
-    for e in mock_graph.get('edges', []):
-        rel_type = 'FILE_IMPORTS_MODULE'
-        if e.get('importType') == 'named':
-            rel_type = 'FILE_CONTAINS_FUNCTION'
-        edges.append({
-            'id': e.get('id', ''),
-            'source': e.get('source', ''),
-            'target': e.get('target', ''),
-            'type': rel_type,
-        })
-
-    logger.info("fallback used")
-    print("fallback used")
-    return {'source': 'mock', 'nodes': nodes, 'edges': edges}
-
-
-@router.get('/impact-analysis/{analysis_id}', response_model=ImpactAnalysisResponse)
-def impact_analysis(analysis_id: str) -> ImpactAnalysisResponse:
-    item = get_analysis_result(analysis_id)
-    if not item:
-        raise HTTPException(status_code=404, detail='Analysis not found')
-    return ImpactAnalysisResponse(**item['impact'])
 
 
 @router.get('/impact-analysis-real/{analysis_id}', response_model=ImpactAnalysisRealResponse)
 def impact_analysis_real(analysis_id: str, target: str = Query(..., min_length=1)) -> ImpactAnalysisRealResponse:
-    """Return real impact analysis for the target node using Neo4j.
-
-    Falls back to realistic mock impact analysis when Neo4j is unavailable.
-    """
+    """Impact analysis for one node. 404 when the target is not in the graph."""
+    client = None
     try:
         client = Neo4jClient()
         if not client.test_connection():
-            raise RuntimeError('Neo4j unreachable')
-
-        svc = GraphService(client=client)
-        result = svc.get_impact_analysis_for_target(analysis_id, target)
-        client.close()
-
-        if result:
-            return ImpactAnalysisRealResponse(**result)
-        raise HTTPException(status_code=404, detail="Impact analysis target not found in graph database")
+            raise HTTPException(status_code=503, detail='Graph database unavailable')
+        result = GraphService(client=client).get_impact_analysis_for_target(analysis_id, target)
+    except HTTPException:
+        raise
     except Exception as exc:
-        logger.error('impact analysis real failed: %s', exc)
-        raise HTTPException(status_code=500, detail=f"Database error: {str(exc)}")
-
-
-@router.get('/semantic-search/{analysis_id}', response_model=SemanticSearchResponse)
-def semantic_search(analysis_id: str, query: str = Query(..., min_length=1)) -> SemanticSearchResponse:
-    item = get_analysis_result(analysis_id)
-    if not item:
-        raise HTTPException(status_code=404, detail='Analysis not found')
-    answer_payload = item['semantic']
-    answer_payload['query'] = query
-    return SemanticSearchResponse(**answer_payload)
+        logger.error('impact analysis failed: %s', exc)
+        raise HTTPException(status_code=503, detail='Graph database unavailable')
+    finally:
+        if client is not None:
+            client.close()
+    if not result:
+        raise HTTPException(status_code=404, detail='Target not found in this analysis')
+    return ImpactAnalysisRealResponse(**result)
 
 
 @router.get('/semantic-search-real/{analysis_id}')
-def semantic_search_real(analysis_id: str, query: str = Query(..., min_length=1)):
-    """Return semantic search results from Neo4j for the analysis.
+def semantic_search_real(
+    analysis_id: str,
+    query: str = Query(..., min_length=1),
+    top_k: int = Query(10, ge=1, le=50),
+):
+    """Return hybrid semantic search results from Neo4j for the analysis.
 
-    Falls back to realistic mock semantic results when Neo4j is unavailable.
+    Uses multi-token query expansion, docstring/body-snippet matching, and
+    structural ranking (symbol name, file path, entity type).
+
+    Returns 503 when Neo4j is unavailable.
+
+    Query parameters
+    ----------------
+    query : str          Natural-language or keyword query (required, min 1 char)
+    top_k : int          Number of results to return (1–50, default 10)
+
+    Response shape
+    --------------
+    {
+      "source": "neo4j",
+      "query": str,
+      "analysis_id": str,
+      "results": [
+        {
+          "id": str,
+          "name": str,
+          "type": "function" | "class" | "file" | "import",
+          "filePath": str,
+          "lineStart": int | null,
+          "lineEnd": int | null,
+          "lineNumber": int | null,   # alias of lineStart (frontend compat)
+          "score": float,             # 0.0 – 1.0
+          "snippet": str | null,
+          "reason": str,
+          "metadata": {}
+        },
+        ...
+      ],
+      "latency_ms": int,
+      "error": null | str
+    }
     """
+    # Sanitise whitespace-only queries
+    query_clean = (query or "").strip()
+    if not query_clean:
+        return {
+            "source": "neo4j",
+            "query": query,
+            "analysis_id": analysis_id,
+            "results": [],
+            "latency_ms": 0,
+            "error": None,
+        }
+
     try:
+        from app.services.semantic_search_service import SemanticSearchService
         client = Neo4jClient()
         if not client.test_connection():
             raise RuntimeError('Neo4j unreachable')
 
-        svc = GraphService(client=client)
-        rows = svc.get_semantic_search(analysis_id, query, limit=50)
+        svc = SemanticSearchService(client)
+        result = svc.search(analysis_id, query_clean, top_k=top_k)
         client.close()
 
-        if rows is not None:
-            return {"source": "neo4j", "results": rows}
+        logger.info(
+            '[semantic-search-real] analysis_id=%s query=%r top_k=%d results=%d latency=%dms',
+            analysis_id, query_clean, top_k,
+            len(result.get('results', [])), result.get('latency_ms', 0),
+        )
+        return {**result, 'source': 'neo4j'}
+
     except Exception as exc:
-        logger.warning('semantic search real failed: %s', exc)
-
-    # Fallback to mock
-    item = get_analysis_result(analysis_id)
-    if not item:
-        raise HTTPException(status_code=404, detail='Analysis not found')
-    mock = item.get('semantic', {})
-    mock_results = mock.get('results', [])
-    # Normalize mock results to expected shape
-    normalized = []
-    for r in mock_results:
-        normalized.append({
-            'type': r.get('type', 'file'),
-            'name': r.get('file') or r.get('name') or r.get('path') or '',
-            'filePath': r.get('path') or r.get('file') or '',
-            'lineNumber': None,
-            'score': min(1.0, (r.get('relevance', 50) / 100.0)),
-            'reason': r.get('explanation', '')
-        })
-    return {"source": "mock", "results": normalized}
-
-
-@router.post('/change-simulation/{analysis_id}', response_model=ChangeSimulationResponse)
-def change_simulation(analysis_id: str, payload: ChangeSimulationRequest) -> ChangeSimulationResponse:
-    try:
-        client = Neo4jClient()
-        if not client.test_connection():
-            raise RuntimeError('Neo4j unreachable')
-
-        svc = GraphService(client=client)
-        result = svc.simulate_change(analysis_id, payload.target)
-        client.close()
-
-        if result:
-            return ChangeSimulationResponse(**result)
-    except Exception as exc:
-        logger.warning('change simulation failed: %s', exc)
-
-    item = get_analysis_result(analysis_id)
-    if not item:
-        raise HTTPException(status_code=404, detail='Analysis not found')
-
-    impact_payload = item.get('impact', {})
-    target_file = payload.target
-    direct_deps = impact_payload.get('directDependents', [])
-    transitive_deps = impact_payload.get('transitiveDependents', [])
-    risk_score = impact_payload.get('impactScore', 50)
-
-    return ChangeSimulationResponse(
-        source='mock',
-        target=target_file,
-        directFiles=[target_file],
-        directFunctions=direct_deps[:3],
-        indirectFunctions=transitive_deps[:3],
-        affectedClasses=[f.split('/')[-1].replace('.ts', 'Class').replace('.tsx', 'Class') for f in direct_deps[:2]],
-        blastRadius=len(set(direct_deps + transitive_deps + [target_file])),
-        riskScore=risk_score,
-        explanation=(
-            f"If this function changes, these modules may be impacted: "
-            f"{', '.join(direct_deps[:5] + transitive_deps[:5])}"
-        ),
-    )
+        logger.warning('[semantic-search-real] neo4j search failed: %s', exc)
+        raise HTTPException(status_code=503, detail='Graph database unavailable')
 
 
 @router.get('/repository-summary-real/{analysis_id}', response_model=RepositorySummaryReal)
 def repository_summary_real(analysis_id: str) -> RepositorySummaryReal:
     """Return comprehensive repository architecture analysis using Neo4j.
 
-    Falls back to realistic mock summary when Neo4j is unavailable.
+    An unknown analysis returns 404 and an unreachable graph database 503.
     """
+    client = None
     try:
         client = Neo4jClient()
         if not client.test_connection():
-            raise RuntimeError('Neo4j unreachable')
+            raise HTTPException(status_code=503, detail='Graph database unavailable')
 
         svc = RepositoryArchitectService(client=client)
         result = svc.analyze_repository(analysis_id)
-        client.close()
-
         if result:
             return RepositorySummaryReal(**result)
-        raise HTTPException(status_code=404, detail="Analysis summary not found in graph database")
+        if not _analysis_exists(client, analysis_id):
+            raise HTTPException(status_code=404, detail='Analysis not found')
+        raise HTTPException(status_code=500, detail='Could not build a summary for this analysis')
+    except HTTPException:
+        raise
     except Exception as exc:
         logger.error('repository summary real failed: %s', exc)
-        raise HTTPException(status_code=500, detail=f"Database or analysis error: {str(exc)}")
+        raise HTTPException(status_code=503, detail='Graph database unavailable')
+    finally:
+        if client is not None:
+            client.close()
 
 
 @router.post('/change-simulation-real/{analysis_id}', response_model=ChangeSimulationRealResponse)
@@ -561,8 +566,7 @@ def change_simulation_real(analysis_id: str, payload: ChangeSimulationRequest) -
     """POST /change-simulation-real/{analysis_id}
 
     Runs a Neo4j graph traversal (up to 2 hops) to estimate the blast radius
-    when the given target node changes.  Falls back to mock data only when
-    Neo4j is unreachable or the target cannot be located.
+    when the given target node changes. 404 when the target is not found.
 
     Input:  { "target": "<node id | function name | class name | file path>" }
     Output: ChangeSimulationRealResponse with structured blastRadius dict.
@@ -573,7 +577,7 @@ def change_simulation_real(analysis_id: str, payload: ChangeSimulationRequest) -
     try:
         client = Neo4jClient()
         if not client.test_connection():
-            raise RuntimeError('Neo4j unreachable')
+            raise HTTPException(status_code=503, detail='Graph database unavailable')
 
         svc = GraphService(client=client)
         result = svc.simulate_change_real(analysis_id, target)
@@ -590,43 +594,12 @@ def change_simulation_real(analysis_id: str, payload: ChangeSimulationRequest) -
             )
             return ChangeSimulationRealResponse(**result)
 
-        logger.info('[change-sim-real] target=%s not found — using mock fallback', target)
+    except HTTPException:
+        raise
     except Exception as exc:
-        logger.warning('[change-sim-real] neo4j failed: %s — using mock fallback', exc)
-
-    # ── Mock fallback ──────────────────────────────────────────────────────
-    item = get_analysis_result(analysis_id)
-    impact = item.get('impact', {}) if item else {}
-    direct_deps = impact.get('directDependents', [])
-    transitive_deps = impact.get('transitiveDependents', [])
-    risk_score = impact.get('impactScore', 50)
-    direct_count = len(direct_deps)
-    indirect_count = len(transitive_deps)
-    total_count = len(set(direct_deps + transitive_deps + [target]))
-
-    mock_target = {
-        'id': f'mock:{target}',
-        'type': 'function',
-        'label': target,
-        'metadata': {},
-    }
-    return ChangeSimulationRealResponse(
-        source='mock',
-        target=mock_target,
-        directlyAffectedFiles=[target],
-        directlyAffectedFunctions=direct_deps[:3],
-        indirectlyAffectedFunctions=transitive_deps[:3],
-        affectedClasses=[
-            f.split('/')[-1].replace('.ts', 'Class').replace('.tsx', 'Class')
-            for f in direct_deps[:2]
-        ],
-        blastRadius={'direct': direct_count, 'indirect': indirect_count, 'total': total_count},
-        riskScore=risk_score,
-        explanation=(
-            f'If this node changes, these modules may be impacted: '
-            f'{", ".join((direct_deps + transitive_deps)[:5])}'
-        ),
-    )
+        logger.warning('[change-sim-real] neo4j failed: %s', exc)
+        raise HTTPException(status_code=503, detail='Graph database unavailable')
+    raise HTTPException(status_code=404, detail='Target not found in this analysis')
 
 
 @router.get('/repositories/{analysis_id}/commits')
@@ -660,7 +633,7 @@ def get_repository_commits(
         return commits_data
     except Exception as e:
         logger.error(f"Error fetching commits for analysis {analysis_id}: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        return {"source": "unavailable", "commits": [], "total": 0, "has_more": False}
 
 
 @router.get('/repository-activity/{analysis_id}', response_model=RepositoryActivityResponse)

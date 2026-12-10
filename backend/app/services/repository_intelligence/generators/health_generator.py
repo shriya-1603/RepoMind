@@ -22,16 +22,11 @@ class HealthGenerator(BaseGenerator):
         circular_area = next((r for r in risk_areas if r.get("type") == "circular_dependency"), None)
         if circular_area:
             nodes_list = circular_area.get("nodes", [])
-            loop_files = []
-            for n in nodes_list:
-                parts = n.split(":")
-                if len(parts) >= 3:
-                    loop_files.append(parts[-1].split("/")[-1])
-            if len(loop_files) >= 2:
-                loop_str = " → ".join(loop_files[:3]) + " → " + loop_files[0]
-                label = f"Circular Dependency ({loop_str})"
+            loop_files = [n.split(":")[-1].split("/")[-1] for n in nodes_list if n]
+            if loop_files:
+                label = f"Import cycle involving {', '.join(loop_files[:3])}"
             else:
-                label = "Circular Dependency detected between core modules"
+                label = "Import cycle between source files"
             health_breakdown.append({"label": label, "penalty": 10, "color": "#EF4444"})
             health_score -= 10
 
@@ -46,9 +41,7 @@ class HealthGenerator(BaseGenerator):
         if god_file:
             g_path = god_file.get("path") or god_file.get("name") or ""
             g_name = g_path.split("/")[-1]
-            total_files = max(1, stats.get("files", 1))
-            betweenness = round(min(0.95, god_file.get("betweenness", 0.12 * fan_in / total_files)), 2)
-            label = f"God Module ({g_name}: Fan-in {fan_in}, Betweenness {betweenness})"
+            label = f"Highly depended-on file ({g_name}: used by {god_file.get('dependencyCount', 0)} files)"
             health_breakdown.append({"label": label, "penalty": 8, "color": "#F97316"})
             health_score -= 8
 
@@ -62,9 +55,8 @@ class HealthGenerator(BaseGenerator):
         if large_util_key:
             files_list = communities[large_util_key]
             fn_count = len([fn for fn in functions if large_util_key in (fn.get("file_path") or "")])
-            if fn_count == 0:
-                fn_count = len(files_list) * 8
-            label = f"Large Utility Module ({large_util_key}: {fn_count} exported functions, referenced by 3 modules)"
+            label = f"Large utility area ({large_util_key}: {len(files_list)} files"
+            label += f", {fn_count} functions)" if fn_count else ")"
             health_breakdown.append({"label": label, "penalty": 5, "color": "#EAB308"})
             health_score -= 5
 
@@ -79,9 +71,6 @@ class HealthGenerator(BaseGenerator):
                 label = "Deep inheritance chain detected in class schemas"
             health_breakdown.append({"label": label, "penalty": 4, "color": "#3B82F6"})
             health_score -= 4
-
-        # 5. Parser coverage
-        health_breakdown.append({"label": "Parser coverage (100% verified AST)", "penalty": 0, "color": "#22C55E"})
 
         health_score = max(30, min(100, health_score))
 

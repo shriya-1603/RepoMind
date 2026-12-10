@@ -28,8 +28,8 @@ RepoMind is a static-analysis-driven code intelligence explorer that maps depend
 * Built the `CommitHistory.tsx` frontend page visualizing the commit list, search box, explicit filter controls, net diff overview, pagination, and color-coded changed files list.
 * Registered the `/commits` route in `App.tsx` and added `Commit History` to sidebar navigation items in `Layout.tsx`.
 * Stored commits inside Neo4j correctly mapping them to the active analysis scope context.
+* Added non-destructive validation harness `test_integration_validation.py` to establish repository-scoped git history metrics (commits, developers, changed files, and relationship densities) across distinct repositories.
 * Fixed remote repository import pipeline in `routes.py` to clone with `--depth 100` instead of `--depth 1`, guaranteeing that newly imported repositories have 100 historical commits for the explorer UI instead of just the single latest commit.
-* Designed and integrated a flexible production feature flag system via `src/config/features.ts` and `FeatureGate.tsx` to wrap and gate unfinished/development features (Semantic Search, Impact Analysis, AI Onboarding, Commit History) behind a polished "Coming Soon" screen, enabling instant reversal by toggling boolean values.
 
 ## Files Modified
 * `backend/app/services/git_history_service.py` [NEW]
@@ -40,13 +40,12 @@ RepoMind is a static-analysis-driven code intelligence explorer that maps depend
 * `src/pages/CommitHistory.tsx` [NEW]
 * `src/App.tsx` [MODIFY]
 * `src/components/Layout.tsx` [MODIFY]
-* `src/config/features.ts` [NEW]
-* `src/components/ComingSoon.tsx` [NEW]
-* `src/components/FeatureGate.tsx` [NEW]
+* `backend/test_integration_validation.py` [NEW]
 
 ## Tests Run
 * `venv/bin/python test_git_history.py`
 * `venv/bin/python test_regression.py`
+* `venv/bin/python test_integration_validation.py`
 
 ## Verification Results
 * Git history backend pipeline runs successfully with all test suites passing.
@@ -54,14 +53,15 @@ RepoMind is a static-analysis-driven code intelligence explorer that maps depend
 * Tested the API response directly: `/repositories/analysis-repomind1/commits` returns commit lists with correct files, authors, hashes, and author emails.
 * Verified that search by keyword, author name/email, and full/short commit hash query parameters map correctly and filter results successfully.
 * Verified that remote imports now clone up to 100 commits to allow historical explorations.
-* Verified that disabled routes render a professional "Coming Soon" screen and allow returning to Dashboard.
+* Executed integration validation harness verifying two separate repositories (`rag-qa-system` with 9 commits and `RepoMind` with 6 commits) are isolated, and established database metrics successfully.
+* Extended the integration validation harness in `test_integration_validation.py` to assert strict repository isolation limits (querying one repository context for another's commit hashes returns zero results) and idempotent re-ingestion safety (consecutive runs do not modify counts and correctly clean up temporary test structures).
+* Identified and fixed missing `Commit` nodes in Neo4j for historic repository runs (like `analysis-b1e313aa` for `LivePortrait`) by writing a sync script `sync_git_history_from_json.py` to merge local `.repomind/activity/*.json` commits into the active Neo4j graph, enabling immediate search query support.
 
 ## Known Limitations
 * None at present.
 
 ## Code Delivery
 * Pushed all codebase commits up to Phase 11 to [RepoMind on GitHub](https://github.com/shriya-1603/RepoMind) with updated README screenshot slots.
-
 
 ## Next Phase
 * **Phase 13**: Commit Search & Code Evolution Explorer

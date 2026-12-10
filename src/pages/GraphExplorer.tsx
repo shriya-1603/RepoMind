@@ -1,4 +1,5 @@
 import React, { useState, useCallback, useMemo, useEffect } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   ReactFlow,
@@ -14,12 +15,13 @@ import type { Node, Edge, NodeMouseHandler } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import {
   Search, GitBranch,
-  ChevronLeft, ChevronRight, Binary, Loader2,
-  Database, RefreshCw, WifiOff, Map as MapIcon, Layers,
+  ChevronLeft, ChevronRight, Loader2,
+  Database, RefreshCw, WifiOff, Layers,
+  FlaskConical, Info,
 } from 'lucide-react';
 
 import CustomNode from '../components/CustomNode';
-import CustomEdge from '../components/CustomEdge';
+import CustomEdge, { EDGE_OUT_COLOR, EDGE_IN_COLOR } from '../components/CustomEdge';
 import RealGraphNodeComponent, { realNodeTypeConfig } from '../components/RealGraphNode';
 import SubsystemNode from '../components/SubsystemNode';
 import NodeDetailsPanel, { RelationshipDetailsPanel } from '../components/NodeDetailsPanel';
@@ -27,12 +29,9 @@ import SubsystemDetailsPanel from '../components/SubsystemDetailsPanel';
 import { OnboardingOverlay } from '../components/OnboardingOverlay';
 import { ExplorerHeader } from '../components/ExplorerHeader';
 import type { NavPathItem } from '../components/ExplorerHeader';
-import { SystemMinimap } from '../components/SystemMinimap';
 
-import { mockFileNodes, mockDependencyEdges, mockASTData } from '../data/mockRepositoryData';
-import type { FileNode, ASTNode } from '../data/mockRepositoryData';
 import { useRealGraphData } from '../hooks/useRealGraphData';
-import type { RealGraphNode, RealGraphEdge, RepositoryActivityData, RecentCommit } from '../services/repoApi';
+import type { RealGraphNode, RealGraphEdge, RepositoryActivityData } from '../services/repoApi';
 import { getRepositoryActivity } from '../services/repoApi';
 import { useRepo } from '../contexts/RepoContext';
 
@@ -50,271 +49,169 @@ const nodeTypes = {
 const edgeTypes = { customEdge: CustomEdge };
 
 
-// ── AST Tree View (unchanged) ─────────────────────────────────────────────────
-const ASTTreeView: React.FC<{
-  node: ASTNode;
-  depth?: number;
-  onHover: (n: ASTNode | null) => void;
-  hoveredNode: ASTNode | null;
-}> = ({ node, depth = 0, onHover, hoveredNode }) => {
-  const [isOpen, setIsOpen] = useState(true);
-  const isHovered = hoveredNode === node;
-  const hasChildren = node.children && node.children.length > 0;
+function buildSymbolFileMaps(
+  rawNodes: RealGraphNode[],
+  rawEdges: { source: string; target: string; type: string }[],
+  fileNodes: RealGraphNode[],
+) {
+  const fnToFile = new globalThis.Map<string, string>();
+  const classToFile = new globalThis.Map<string, string>();
+  rawEdges.forEach(e => {
+    if (e.type === 'FILE_CONTAINS_FUNCTION') fnToFile.set(e.target, e.source);
+    if (e.type === 'FILE_CONTAINS_CLASS') classToFile.set(e.target, e.source);
+  });
+  const clean = (p: string) => p.replace(/\\/g, '/').replace(/^\.\//, '');
+  const fileByPath = new globalThis.Map<string, string>();
+  fileNodes.forEach(f => {
+    const paths = [f.metadata.path as string, f.metadata.rel_path as string, f.id];
+    paths.forEach(p => { if (p && !fileByPath.has(clean(p))) fileByPath.set(clean(p), f.id); });
+  });
+  rawNodes.forEach(n => {
+    if (n.type !== 'function' && n.type !== 'class') return;
+    const fp = (n.metadata.file_path as string) ?? (n.metadata.path as string) ?? '';
+    if (!fp) return;
+    const fileId = fileByPath.get(clean(fp));
+    if (!fileId) return;
+    if (n.type === 'function') fnToFile.set(n.id, fileId);
+    else classToFile.set(n.id, fileId);
+  });
+  return { fnToFile, classToFile };
+}
 
-  return (
-    <div className="flex flex-col font-mono text-[10px]" style={{ paddingLeft: depth ? '12px' : '0px' }}>
-      <div
-        onMouseEnter={() => onHover(node)}
-        onMouseLeave={() => onHover(null)}
-        onClick={() => setIsOpen(!isOpen)}
-        className={`flex items-center gap-1.5 py-1 px-1.5 rounded transition-colors cursor-crosshair ${
-          isHovered ? 'bg-[#FF4500]/10 text-[#FF6F61]' : 'text-slate-400 hover:text-slate-300'
-        }`}
-      >
-        {hasChildren && (
-          <span className={`text-[8px] transition-transform ${isOpen ? 'rotate-90' : ''}`}>▶</span>
-        )}
-        <span className="text-[#FF6F61] font-semibold">{node.type}</span>
-        {node.name && (
-          <>
-            <span className="text-slate-655">:</span>
-            <span className="text-[#DAA520] truncate max-w-[100px]">{node.name}</span>
-          </>
-        )}
-        <span className="text-slate-700 ml-auto">L{node.range[0]}-{node.range[1]}</span>
-      </div>
-      {hasChildren && isOpen && (
-        <div className="border-l border-white/5 ml-2 mt-0.5 space-y-0.5">
-          {node.children!.map((child, idx) => (
-            <ASTTreeView
-              key={idx}
-              node={child}
-              depth={depth + 1}
-              onHover={onHover}
-              hoveredNode={hoveredNode}
-            />
-          ))}
-        </div>
-      )}
-    </div>
-  );
-};
+/** Max rows rendered in the explorer sidebar; large repos have tens of thousands of nodes. */
+const SIDEBAR_RENDER_LIMIT = 300;
 
-// ── Code Inspector Panel (unchanged) ──────────────────────────────────────────
-const CodeInspector: React.FC<{ node: FileNode; onClose: () => void }> = ({ node, onClose }) => {
-  const typeColors: Record<string, string> = {
-    component: '#FF6F61', hook: '#DAA520', util: '#F5E8D8',
-    type: '#FF4500', context: '#FF8C00', api: '#FFA500', page: '#FFA07A', config: '#94a3b8',
+/** Lookup tables built once per graph, so views never scan every node per item. */
+interface GraphIndex {
+  byId: globalThis.Map<string, RealGraphNode>;
+  /** file id → ids of the functions/classes it defines (from FILE_CONTAINS_* edges) */
+  symbolsOfFile: globalThis.Map<string, string[]>;
+  /** function/class id → id of the file that defines it */
+  fileOfSymbol: globalThis.Map<string, string>;
+  importsOf: globalThis.Map<string, Set<string>>;
+  importedBy: globalThis.Map<string, Set<string>>;
+  callersOf: globalThis.Map<string, RealGraphEdge[]>;
+  calleesOf: globalThis.Map<string, RealGraphEdge[]>;
+}
+
+function buildGraphIndex(rawNodes: RealGraphNode[], rawEdges: RealGraphEdge[]): GraphIndex {
+  const byId = new globalThis.Map<string, RealGraphNode>();
+  rawNodes.forEach(n => byId.set(n.id, n));
+  const symbolsOfFile = new globalThis.Map<string, string[]>();
+  const fileOfSymbol = new globalThis.Map<string, string>();
+  const importsOf = new globalThis.Map<string, Set<string>>();
+  const importedBy = new globalThis.Map<string, Set<string>>();
+  const callersOf = new globalThis.Map<string, RealGraphEdge[]>();
+  const calleesOf = new globalThis.Map<string, RealGraphEdge[]>();
+  const push = <T,>(m: globalThis.Map<string, T[]>, k: string, v: T) => {
+    const arr = m.get(k); if (arr) arr.push(v); else m.set(k, [v]);
   };
-  const color = typeColors[node.type] || '#FF4500';
-
-  const [activeTab, setActiveTab] = useState<'preview' | 'ast'>('preview');
-  const [isGeneratingAst, setIsGeneratingAst] = useState(false);
-  const [generatedAst, setGeneratedAst] = useState<ASTNode | null>(null);
-  const [hoveredAstNode, setHoveredAstNode] = useState<ASTNode | null>(null);
-
-  const astData = mockASTData[node.id] || generatedAst;
-
-  const triggerAstGeneration = () => {
-    setIsGeneratingAst(true);
-    setTimeout(() => {
-      const mockDynamicAst: ASTNode = {
-        name: node.name,
-        type: 'Program',
-        range: [1, Math.min(25, node.linesOfCode)],
-        children: [
-          { name: `import * from './types'`, type: 'ImportDeclaration', range: [1, 1] },
-          { name: node.name.split('.')[0], type: 'ExportNamedDeclaration', range: [3, Math.min(18, node.linesOfCode)] },
-          { name: `default`, type: 'ExportDefaultDeclaration', range: [Math.min(19, node.linesOfCode), Math.min(25, node.linesOfCode)] }
-        ]
-      };
-      setGeneratedAst(mockDynamicAst);
-      setIsGeneratingAst(false);
-    }, 1200);
+  const add = (m: globalThis.Map<string, Set<string>>, k: string, v: string) => {
+    const s = m.get(k); if (s) s.add(v); else m.set(k, new Set([v]));
   };
+  rawEdges.forEach(e => {
+    if (e.type === 'FILE_CONTAINS_FUNCTION' || e.type === 'FILE_CONTAINS_CLASS') {
+      push(symbolsOfFile, e.source, e.target);
+      fileOfSymbol.set(e.target, e.source);
+    } else if (e.type === 'FILE_IMPORTS_FILE') {
+      add(importsOf, e.source, e.target);
+      add(importedBy, e.target, e.source);
+    } else if (e.type === 'FUNCTION_CALLS_FUNCTION') {
+      push(callersOf, e.target, e);
+      push(calleesOf, e.source, e);
+    }
+  });
+  // Symbols are sorted by where they appear in their file
+  symbolsOfFile.forEach(ids => ids.sort((a, b) =>
+    ((byId.get(a)?.metadata.line_number as number) ?? 0) - ((byId.get(b)?.metadata.line_number as number) ?? 0)));
+  return { byId, symbolsOfFile, fileOfSymbol, importsOf, importedBy, callersOf, calleesOf };
+}
 
-  useEffect(() => {
-    setGeneratedAst(null);
-    setHoveredAstNode(null);
-    setActiveTab('preview');
-  }, [node]);
+/** Root-level tool configuration (lint, format, build config): hidden with tests by default. */
+const CONFIG_FILE_RE = /(^|\/)(\.[^/]+rc(\.[a-z]+)?|[^/]*\.config(\.[a-z]+)*\.[a-z]+|[^/]*config(-[a-z]+)?\.(js|cjs|mjs|ts|json)|babel\.config[^/]*|jest\.[^/]*|vitest\.[^/]*|rollup\.[^/]*|webpack\.[^/]*|gulpfile[^/]*|Gruntfile[^/]*)$/i;
 
-  return (
-    <motion.div
-      initial={{ x: 340, opacity: 0 }}
-      animate={{ x: 0, opacity: 1 }}
-      exit={{ x: 340, opacity: 0 }}
-      transition={{ type: 'spring', damping: 28, stiffness: 280 }}
-      className="absolute right-0 top-0 h-full w-80 glass border-l border-white/15 flex flex-col z-20 overflow-hidden"
-    >
-      <div className="flex items-center justify-between px-4 py-3 border-b border-white/12 bg-white/[0.03]">
-        <div className="flex items-center gap-2 min-w-0">
-          <div className="w-2 h-2 rounded-full" style={{ background: color, boxShadow: `0 0 6px ${color}` }} />
-          <span className="font-mono text-xs font-semibold text-slate-200 truncate">{node.name}</span>
-        </div>
-        <button onClick={onClose} className="text-slate-500 hover:text-slate-200 transition-colors p-1">
-          <X size={14} />
-        </button>
-      </div>
+/** Lay items out in columns by dependency: things that mostly use others on the left,
+ *  things that are mostly used (shared code) on the right. Items with no links go in a
+ *  compact grid underneath. Order within a column follows the average position of
+ *  neighbours, which keeps linked items near each other. */
+function layeredLayout(
+  ids: string[],
+  links: { a: string; b: string; w: number }[],
+  colGap = 300,
+  rowGap = 112,
+): globalThis.Map<string, { x: number; y: number }> {
+  const pos = new globalThis.Map<string, { x: number; y: number }>();
+  const idSet = new Set(ids);
+  const out = new globalThis.Map<string, string[]>();
+  const inn = new globalThis.Map<string, string[]>();
+  const linked = new Set<string>();
+  links.forEach(({ a, b }) => {
+    if (!idSet.has(a) || !idSet.has(b) || a === b) return;
+    (out.get(a) ?? out.set(a, []).get(a)!).push(b);
+    (inn.get(b) ?? inn.set(b, []).get(b)!).push(a);
+    linked.add(a); linked.add(b);
+  });
 
-      <div className="grid grid-cols-2 border-b border-white/12 bg-white/[0.03]">
-        <button
-          onClick={() => setActiveTab('preview')}
-          className={`py-2 text-center text-[10px] font-semibold uppercase tracking-wider transition-all flex items-center justify-center gap-1.5 border-b-2 ${
-            activeTab === 'preview' ? 'border-[#FF4500] text-[#FF6F61] bg-white/[0.01]' : 'border-transparent text-slate-600 hover:text-slate-400'
-          }`}
-        >
-          <Code2 size={11} /> Source Preview
-        </button>
-        <button
-          onClick={() => setActiveTab('ast')}
-          className={`py-2 text-center text-[10px] font-semibold uppercase tracking-wider transition-all flex items-center justify-center gap-1.5 border-b-2 ${
-            activeTab === 'ast' ? 'border-[#FF4500] text-[#FF6F61] bg-white/[0.01]' : 'border-transparent text-slate-600 hover:text-slate-400'
-          }`}
-        >
-          <Binary size={11} /> Visual AST
-        </button>
-      </div>
+  // Column = how much an item is used versus how much it uses (link weights).
+  // Pure users (apps, entry points) go left, pure providers (shared code) go right.
+  // Unlike a strict layering this stays stable when folders depend on each other in cycles.
+  const inW = new globalThis.Map<string, number>();
+  const outW = new globalThis.Map<string, number>();
+  links.forEach(({ a, b, w }) => {
+    if (!idSet.has(a) || !idSet.has(b) || a === b) return;
+    outW.set(a, (outW.get(a) ?? 0) + w);
+    inW.set(b, (inW.get(b) ?? 0) + w);
+  });
+  const linkedIds = ids.filter(id => linked.has(id));
+  const nCols = Math.max(2, Math.min(6, Math.round(Math.sqrt(linkedIds.length) / 1.3)));
+  const layers: string[][] = Array.from({ length: nCols }, () => []);
+  linkedIds.forEach(id => {
+    const i = inW.get(id) ?? 0, o = outW.get(id) ?? 0;
+    const score = (i - o) / (i + o || 1); // -1 … 1
+    layers[Math.min(nCols - 1, Math.round(((score + 1) / 2) * (nCols - 1)))].push(id);
+  });
 
-      <div className="flex-1 overflow-y-auto p-4 space-y-4">
-        {activeTab === 'preview' ? (
-          <>
-            <div>
-              <div className="text-[10px] text-slate-655 uppercase tracking-widest mb-1 font-bold">File Path</div>
-              <div className="font-mono text-xs text-slate-400 bg-white/3 rounded-lg p-2.5 break-all border border-white/12">{node.path}</div>
-            </div>
+  // Order within layers: two barycentre sweeps
+  const rank = new globalThis.Map<string, number>();
+  layers.forEach(l => l.forEach((id, i) => rank.set(id, i)));
+  const neighbours = (id: string) => [...(out.get(id) ?? []), ...(inn.get(id) ?? [])];
+  for (let sweep = 0; sweep < 4; sweep++) {
+    layers.forEach(l => {
+      const bc = new globalThis.Map<string, number>();
+      l.forEach(id => {
+        const ns = neighbours(id).filter(n => rank.has(n));
+        bc.set(id, ns.length ? ns.reduce((s, n) => s + rank.get(n)!, 0) / ns.length : rank.get(id)!);
+      });
+      l.sort((x, y) => bc.get(x)! - bc.get(y)!);
+      l.forEach((id, i) => rank.set(id, i));
+    });
+  }
 
-            <div>
-              <div className="text-[10px] text-slate-655 uppercase tracking-widest mb-1 font-bold">Description</div>
-              <p className="text-xs text-slate-400 leading-relaxed font-light">{node.description}</p>
-            </div>
+  // Very tall columns wrap into sub-columns so the map stays roughly landscape
+  const maxRows = Math.max(5, Math.ceil(Math.sqrt(linkedIds.length) * 1.25));
+  let x = 0;
+  let tallest = 0;
+  layers.filter(l => l.length).forEach(l => {
+    const subCols = Math.max(1, Math.ceil(l.length / maxRows));
+    const rows = Math.ceil(l.length / subCols);
+    l.forEach((id, i) => {
+      const sc = Math.floor(i / rows);
+      const r = i % rows;
+      pos.set(id, { x: x + sc * colGap * 0.85, y: (r - (rows - 1) / 2) * rowGap });
+    });
+    tallest = Math.max(tallest, rows);
+    x += colGap * (1 + (subCols - 1) * 0.85);
+  });
 
-            <div>
-              <div className="text-[10px] text-slate-655 uppercase tracking-widest mb-2 font-bold">Metrics</div>
-              <div className="grid grid-cols-2 gap-2">
-                {[
-                  { label: 'Lines', value: node.linesOfCode, icon: FileCode },
-                  { label: 'Complexity', value: node.complexity, icon: AlertTriangle },
-                  { label: 'Imports', value: node.importCount, icon: Download },
-                  { label: 'Exports', value: node.exportCount, icon: Upload },
-                ].map(({ label, value, icon: Icon }) => (
-                  <div key={label} className="glass rounded-xl p-2.5 flex items-center gap-2 border border-white/12 bg-white/[0.03]">
-                    <Icon size={12} className="text-slate-500 flex-shrink-0" />
-                    <div>
-                      <div className="text-sm font-bold text-slate-200 font-mono">{value}</div>
-                      <div className="text-[9px] text-slate-500 font-semibold">{label}</div>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            <div>
-              <div className="text-[10px] text-slate-655 uppercase tracking-widest mb-2 font-bold">Exports</div>
-              <div className="space-y-1">
-                {node.exports.map(exp => (
-                  <div key={exp} className="flex items-center gap-2 text-xs font-mono" style={{ color }}>
-                    <ChevronRight size={10} />
-                    {exp}
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            <div>
-              <div className="text-[10px] text-slate-655 uppercase tracking-widest mb-2 font-bold">Source Preview</div>
-              <div className="glass rounded-xl p-3 border border-white/12 bg-black/10 overflow-hidden">
-                <pre className="text-[10px] font-mono text-slate-400 leading-relaxed overflow-x-auto whitespace-pre-wrap break-all">
-                  {node.sourcePreview}
-                </pre>
-              </div>
-            </div>
-
-            {node.blastRadius.length > 0 && (
-              <div>
-                <div className="text-[10px] text-slate-655 uppercase tracking-widest mb-2 flex items-center gap-1 font-bold">
-                  <Layers size={9} />
-                  Blast Radius
-                  <span className="badge badge-red ml-1 text-[9px]">{node.blastRadius.length} files</span>
-                </div>
-                <div className="space-y-1">
-                  {node.blastRadius.map(id => {
-                    const dep = mockFileNodes.find(n => n.id === id);
-                    return dep ? (
-                      <div key={id} className="text-xs font-mono text-rose-450/80 flex items-center gap-2">
-                        <div className="w-1.5 h-1.5 rounded-full bg-rose-500 animate-pulse" />
-                        {dep.name}
-                      </div>
-                    ) : null;
-                  })}
-                </div>
-              </div>
-            )}
-
-            <div className="pt-2 border-t border-white/12">
-              <div className="flex items-center justify-between text-[10px] text-slate-500 font-mono">
-                <span>Last modified</span>
-                <span>{node.lastModified}</span>
-              </div>
-            </div>
-          </>
-        ) : (
-          <div className="space-y-4">
-            <div>
-              <div className="text-[10px] text-slate-655 uppercase tracking-widest mb-1 font-bold">AST Parser</div>
-              <p className="text-xs text-slate-500 leading-relaxed">
-                Explore the Abstract Syntax Tree parsed from this file's AST tokens. Hover nodes to view target line numbers.
-              </p>
-            </div>
-
-            {isGeneratingAst ? (
-              <div className="glass rounded-xl py-12 flex flex-col items-center justify-center gap-3 border border-white/12">
-                <Loader2 size={20} className="text-[#FF4500] animate-spin" />
-                <span className="text-[11px] font-mono text-slate-500">Parsing AST tokens...</span>
-              </div>
-            ) : astData ? (
-              <div className="glass rounded-xl p-3 border border-white/12 bg-black/10 overflow-x-auto space-y-1">
-                <ASTTreeView
-                  node={astData}
-                  onHover={setHoveredAstNode}
-                  hoveredNode={hoveredAstNode}
-                />
-              </div>
-            ) : (
-              <div className="glass rounded-xl p-4 text-center space-y-3 border border-white/12">
-                <div className="text-xs text-slate-400">AST representation not yet cached.</div>
-                <button
-                  onClick={triggerAstGeneration}
-                  className="w-full py-2.5 bg-[#FF4500]/80 hover:bg-[#FF4500] text-white rounded-xl text-[11px] font-semibold transition-all flex items-center justify-center gap-2 shadow-sm"
-                >
-                  <Binary size={12} /> Compile AST with LLM
-                </button>
-              </div>
-            )}
-
-            {hoveredAstNode && (
-              <motion.div
-                initial={{ opacity: 0, y: 5 }}
-                animate={{ opacity: 1, y: 0 }}
-                className="glass rounded-xl p-3 border border-[#FF4500]/20 bg-[#FF4500]/10 space-y-1.5"
-              >
-                <div className="flex items-center justify-between text-[9px] text-[#FF6F61] font-mono">
-                  <span>Target Code</span>
-                  <span>Lines {hoveredAstNode.range[0]}-{hoveredAstNode.range[1]}</span>
-                </div>
-                <pre className="text-[10px] font-mono text-slate-300 bg-black/20 p-2 rounded leading-relaxed select-none overflow-x-auto">
-                  {node.sourcePreview.split('\n')
-                    .slice(hoveredAstNode.range[0] - 1, hoveredAstNode.range[1])
-                    .join('\n') || `// Code block at lines ${hoveredAstNode.range[0]}-${hoveredAstNode.range[1]}`}
-                </pre>
-              </motion.div>
-            )}
-          </div>
-        )}
-      </div>
-    </motion.div>
-  );
-};
+  // Unlinked items: grid below the layered part
+  const loose = ids.filter(id => !linked.has(id));
+  if (loose.length) {
+    const cols = Math.max(4, Math.ceil(Math.sqrt(loose.length * 2)));
+    const top = linkedIds.length ? ((tallest - 1) / 2) * rowGap + rowGap * 1.6 : 0;
+    loose.forEach((id, i) => pos.set(id, { x: (i % cols) * (colGap * 0.85), y: top + Math.floor(i / cols) * rowGap }));
+  }
+  return pos;
+}
 
 // ── Loading overlays ──────────────────────────────────────────────────────────
 const GraphLoadingOverlay: React.FC = () => (
@@ -382,7 +279,7 @@ const GraphErrorState: React.FC<{ message: string; onRetry?: () => void }> = ({ 
 // ── Graph Explorer Inner ──────────────────────────────────────────────────────
 const GraphExplorerInner: React.FC = () => {
   const { analysisId, repoName } = useRepo();
-  const { nodes: rawNodes, edges: rawEdges, source, loading, error, warning, refetch } = useRealGraphData(analysisId);
+  const { nodes: rawNodes, edges: rawEdges, loading, error, refetch } = useRealGraphData(analysisId);
 
   // ── Graph data validation diagnostic ────────────────────────────────────────
   useEffect(() => {
@@ -393,7 +290,7 @@ const GraphExplorerInner: React.FC = () => {
   }, [rawNodes, rawEdges]);
 
   // View Mode: 'system' (Subsystem Map) or 'graph' (Flat Dependency Graph)
-  const [viewMode, setViewMode] = useState<'system' | 'graph'>('system');
+  const [viewMode] = useState<'system' | 'graph'>('system');
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [filterType, setFilterType] = useState<string>('all');
@@ -429,6 +326,15 @@ const GraphExplorerInner: React.FC = () => {
 
   // Progressive Disclosure: show sibling functions toggle for Level 3
   const [showSiblings, setShowSiblings] = useState(false);
+
+  // Tests, docs and tool config are hidden from the map until asked for
+  const [showTestsAndConfig, setShowTestsAndConfig] = useState(false);
+  // How many items a "+N more" card has revealed, per view (key = view id + list name)
+  const [revealLimits, setRevealLimits] = useState<Record<string, number>>({});
+  const limitFor = useCallback((key: string, base: number) => revealLimits[key] ?? base, [revealLimits]);
+  const [legendOpen, setLegendOpen] = useState(false);
+
+  const graphIndex = useMemo(() => buildGraphIndex(rawNodes, rawEdges), [rawNodes, rawEdges]);
 
   // Detail panel slide collapse state
   const [isDetailsCollapsed, setIsDetailsCollapsed] = useState(false);
@@ -474,15 +380,6 @@ const GraphExplorerInner: React.FC = () => {
     };
 
     // Helper to match paths (absolute vs relative, backslash vs slash)
-    const isPathMatch = (a: string, b: string) => {
-      if (!a || !b) return false;
-      if (a === b) return true;
-      const clean = (p: string) => p.replace(/\\/g, '/').replace(/^\.\//, '');
-      const ca = clean(a);
-      const cb = clean(b);
-      return ca === cb || ca.endsWith('/' + cb) || cb.endsWith('/' + ca);
-    };
-
     // ──────────────────────────────────────────────────────────────────────────
     // LEVEL 1 — System / Repository Overview
     // Show top 15 files by centrality, with file→file import edges between them
@@ -508,27 +405,9 @@ const GraphExplorerInner: React.FC = () => {
       const mainNode = matched[0];
       const otherStops = matched.slice(1);
 
-      // Build function/class to file lookup maps
-      const fnToFile = new globalThis.Map<string, string>();
-      const classToFile = new globalThis.Map<string, string>();
-
-      rawEdges.forEach(e => {
-        if (e.type === 'FILE_CONTAINS_FUNCTION') fnToFile.set(e.target, e.source);
-        if (e.type === 'FILE_CONTAINS_CLASS') classToFile.set(e.target, e.source);
-      });
-
-      rawNodes.forEach(n => {
-        if (n.type === 'function' || n.type === 'class') {
-          const fp = (n.metadata.file_path as string) ?? (n.metadata.path as string) ?? '';
-          if (fp) {
-            const matchedFile = rawNodes.find(f => f.type === 'file' && (isPathMatch(f.id, fp) || isPathMatch((f.metadata.path as string) ?? '', fp)));
-            if (matchedFile) {
-              if (n.type === 'function') fnToFile.set(n.id, matchedFile.id);
-              if (n.type === 'class') classToFile.set(n.id, matchedFile.id);
-            }
-          }
-        }
-      });
+      // Build function/class to file lookup maps (indexed; a per-symbol scan of
+      // every file froze the explorer on large repositories)
+      const { fnToFile, classToFile } = buildSymbolFileMaps(rawNodes, rawEdges, rawNodes.filter(f => f.type === 'file'));
 
       // Build unified adjacency map (handles direct and projected file-to-file import connections)
       const unifiedAdjacency = new globalThis.Map<string, Set<string>>();
@@ -602,404 +481,325 @@ const GraphExplorerInner: React.FC = () => {
       return { nodes: Array.from(nodesMap.values()), edges: Array.from(edgesMap.values()) };
     }
 
-    if (current.type === 'system') {
-      const fileNodes = rawNodes.filter(n => n.type === 'file');
-      const candidateNodes = fileNodes.length > 0 ? fileNodes : rawNodes;
-
-      // Build function/class to file lookup maps
-      const fnToFile = new globalThis.Map<string, string>();
-      const classToFile = new globalThis.Map<string, string>();
-
-      rawEdges.forEach(e => {
-        if (e.type === 'FILE_CONTAINS_FUNCTION') fnToFile.set(e.target, e.source);
-        if (e.type === 'FILE_CONTAINS_CLASS') classToFile.set(e.target, e.source);
-      });
-
-      rawNodes.forEach(n => {
-        if (n.type === 'function' || n.type === 'class') {
-          const fp = (n.metadata.file_path as string) ?? (n.metadata.path as string) ?? '';
-          if (fp) {
-            const matchedFile = candidateNodes.find(f => isPathMatch(f.id, fp) || isPathMatch((f.metadata.path as string) ?? '', fp));
-            if (matchedFile) {
-              if (n.type === 'function') fnToFile.set(n.id, matchedFile.id);
-              if (n.type === 'class') classToFile.set(n.id, matchedFile.id);
-            }
-          }
-        }
-      });
-
-      // Calculate exploration priority degree metrics per file
-      const dependencyOutDegree = new globalThis.Map<string, Set<string>>();
-      const dependencyInDegree = new globalThis.Map<string, Set<string>>();
-      const callOutDegree = new globalThis.Map<string, number>();
-      const callInDegree = new globalThis.Map<string, number>();
-      const classCount = new globalThis.Map<string, number>();
-      const functionCount = new globalThis.Map<string, number>();
-
-      candidateNodes.forEach(f => {
-        dependencyOutDegree.set(f.id, new Set<string>());
-        dependencyInDegree.set(f.id, new Set<string>());
-        callOutDegree.set(f.id, 0);
-        callInDegree.set(f.id, 0);
-        classCount.set(f.id, 0);
-        functionCount.set(f.id, 0);
-      });
-
-      rawNodes.forEach(n => {
-        if (n.type === 'function') {
-          const fid = fnToFile.get(n.id);
-          if (fid && functionCount.has(fid)) functionCount.set(fid, functionCount.get(fid)! + 1);
-        }
-        if (n.type === 'class') {
-          const fid = classToFile.get(n.id);
-          if (fid && classCount.has(fid)) classCount.set(fid, classCount.get(fid)! + 1);
-        }
-      });
-
-      rawEdges.forEach(e => {
-        if (e.type === 'FUNCTION_CALLS_FUNCTION') {
-          const srcFile = fnToFile.get(e.source);
-          const tgtFile = fnToFile.get(e.target);
-          if (srcFile && tgtFile && srcFile !== tgtFile) {
-            if (callOutDegree.has(srcFile)) callOutDegree.set(srcFile, callOutDegree.get(srcFile)! + 1);
-            if (callInDegree.has(tgtFile)) callInDegree.set(tgtFile, callInDegree.get(tgtFile)! + 1);
-            if (dependencyOutDegree.has(srcFile)) dependencyOutDegree.get(srcFile)!.add(tgtFile);
-            if (dependencyInDegree.has(tgtFile)) dependencyInDegree.get(tgtFile)!.add(srcFile);
-          }
-        }
-        if (e.type === 'INHERITS_FROM') {
-          const srcFile = classToFile.get(e.source);
-          const tgtFile = classToFile.get(e.target);
-          if (srcFile && tgtFile && srcFile !== tgtFile) {
-            if (dependencyOutDegree.has(srcFile)) dependencyOutDegree.get(srcFile)!.add(tgtFile);
-            if (dependencyInDegree.has(tgtFile)) dependencyInDegree.get(tgtFile)!.add(srcFile);
-          }
-        }
-      });
-
-      const getExplorationScore = (n: RealGraphNode) => {
-        const depIn = dependencyInDegree.get(n.id)?.size || 0;
-        const depOut = dependencyOutDegree.get(n.id)?.size || 0;
-        const callIn = callInDegree.get(n.id) || 0;
-        const callOut = callOutDegree.get(n.id) || 0;
-        const cls = classCount.get(n.id) || (n.metadata.classes_count as number) || 0;
-        const fn = functionCount.get(n.id) || (n.metadata.functions_count as number) || 0;
-        
-        const lbl = n.label.toLowerCase();
-        const isEntry = lbl.includes('main') || lbl.includes('app') || lbl.includes('index') || lbl.includes('server') || lbl.includes('init');
-        const entryPointBonus = isEntry ? 100 : 0;
-
-        return (
-          depIn * 4 +
-          depOut * 2 +
-          callIn * 3 +
-          callOut * 1 +
-          cls * 2 +
-          fn * 0.5 +
-          entryPointBonus
-        );
+    // ──────────────────────────────────────────────────────────────────────────
+    // LEVEL 1 — Folder map of the WHOLE repository.
+    // Every analyzed file belongs to exactly one node on screen: a sub-folder
+    // (aggregated, with its file / function / class totals) or the file itself.
+    // Edges are real import/call links between those nodes, counted.
+    // Click a folder to open it; click a file for its detail view.
+    // (This replaces a view that showed only the 35 "top" files.)
+    // ──────────────────────────────────────────────────────────────────────────
+    if (current.type === 'system' || current.type === 'folder') {
+      const prefix = current.type === 'folder' ? current.id.replace(/^folder:/, '') : '';
+      const pathOf = (n: RealGraphNode) =>
+        ((n.metadata.rel_path as string) || (n.metadata.path as string) || n.label || '').replace(/\\/g, '/');
+      const isAuxiliary = (n: RealGraphNode) => {
+        const cat = (n.metadata.category as string) || 'source';
+        return cat === 'test' || cat === 'docs' || CONFIG_FILE_RE.test(pathOf(n));
       };
+      const fileNodes = rawNodes.filter(n => n.type === 'file' && (showTestsAndConfig || !isAuxiliary(n)));
 
-      const top = [...candidateNodes].sort((a, b) => getExplorationScore(b) - getExplorationScore(a)).slice(0, 15);
-      const topIds = new Set(top.map(n => n.id));
-
-      // concentric layout mapping
-      const cx = 550, cy = 400;
-      const tiers = [
-        { nodes: top.slice(0, 3),  r: 130 },
-        { nodes: top.slice(3, 8),  r: 300 },
-        { nodes: top.slice(8, 15), r: 490 },
-      ];
-
-      const nodes: Node[] = [];
-      tiers.forEach(({ nodes: tierNodes, r }) => {
-        tierNodes.forEach((f, idx) => {
-          const angle = (idx / Math.max(tierNodes.length, 1)) * Math.PI * 2 - Math.PI / 2;
-          nodes.push({
-            id: f.id, type: 'realNode',
-            position: { x: Math.cos(angle) * r + cx, y: Math.sin(angle) * r + cy },
-            data: { 
-              label: f.label, 
-              type: fileNodes.length > 0 ? 'file' : f.type, 
-              metadata: {
-                ...f.metadata,
-                exploration_score: getExplorationScore(f)
-              } 
-            }
-          });
-        });
+      // Assign each file under the prefix to a child bucket
+      const childOfFile = new globalThis.Map<string, string>();
+      const folderStats = new globalThis.Map<string, { files: number; functions: number; classes: number; source: number; test: number; docs: number }>();
+      const directFiles: RealGraphNode[] = [];
+      fileNodes.forEach(f => {
+        const p = pathOf(f);
+        if (prefix && !p.startsWith(prefix + '/')) return;
+        const rest = prefix ? p.slice(prefix.length + 1) : p;
+        const slash = rest.indexOf('/');
+        if (slash === -1) {
+          directFiles.push(f);
+          childOfFile.set(f.id, f.id);
+          return;
+        }
+        const folderPath = (prefix ? prefix + '/' : '') + rest.slice(0, slash);
+        const key = `folder:${folderPath}`;
+        childOfFile.set(f.id, key);
+        const st = folderStats.get(key) ?? { files: 0, functions: 0, classes: 0, source: 0, test: 0, docs: 0 };
+        st.files += 1;
+        st.functions += (f.metadata.functions_count as number) || 0;
+        st.classes += (f.metadata.classes_count as number) || 0;
+        const cat = (f.metadata.category as string) || 'source';
+        if (cat === 'test') st.test += 1; else if (cat === 'docs') st.docs += 1; else st.source += 1;
+        folderStats.set(key, st);
       });
 
-      // Derive file→file edges
-      const edgesMap = new globalThis.Map<string, Edge>();
-      const seenFilePairs = new Set<string>();
-
+      // Real links between children: file imports, and calls between files
+      const linkCounts = new globalThis.Map<string, { imports: number; calls: number }>();
+      const bump = (a?: string, b?: string, kind: 'imports' | 'calls' = 'imports') => {
+        if (!a || !b || a === b) return;
+        const key = `${a}|${b}`;
+        const c = linkCounts.get(key) ?? { imports: 0, calls: 0 };
+        c[kind] += 1;
+        linkCounts.set(key, c);
+      };
       rawEdges.forEach(e => {
         if (e.type === 'FILE_IMPORTS_FILE') {
-          const srcFile = e.source;
-          const tgtFile = e.target;
-          if (!srcFile || !tgtFile || srcFile === tgtFile) return;
-          if (!topIds.has(srcFile) || !topIds.has(tgtFile)) return;
-          const pairKey = [srcFile, tgtFile].sort().join('↔');
-          if (seenFilePairs.has(pairKey)) return;
-          seenFilePairs.add(pairKey);
-          addEdge(edgesMap, `dep:${pairKey}`, srcFile, tgtFile, 'FILE_IMPORTS_FILE', 'file imports file', e.properties);
+          bump(childOfFile.get(e.source), childOfFile.get(e.target), 'imports');
+        } else if (e.type === 'FUNCTION_CALLS_FUNCTION' || e.type === 'FILE_CALLS_FUNCTION') {
+          const sf = graphIndex.fileOfSymbol.get(e.source) ?? (e.source.startsWith('file:') ? e.source : undefined);
+          const tf = graphIndex.fileOfSymbol.get(e.target);
+          if (sf && tf) bump(childOfFile.get(sf), childOfFile.get(tf), 'calls');
         }
       });
 
-      // Fallback: if no explicit import edges, project them from calls/inheritance
-      if (edgesMap.size === 0) {
-        rawEdges.forEach(e => {
-          if (e.type !== 'FUNCTION_CALLS_FUNCTION') return;
-          const srcFile = fnToFile.get(e.source);
-          const tgtFile = fnToFile.get(e.target);
-          if (!srcFile || !tgtFile || srcFile === tgtFile) return;
-          if (!topIds.has(srcFile) || !topIds.has(tgtFile)) return;
-          const pairKey = [srcFile, tgtFile].sort().join('↔');
-          if (seenFilePairs.has(pairKey)) return;
-          seenFilePairs.add(pairKey);
-          addEdge(edgesMap, `dep:${pairKey}`, srcFile, tgtFile, 'PROJECTED_DEPENDENCY', 'projected dependency', { confidence: 'inferred', resolution_method: 'projected' });
+      // Folders first, then files by how connected they are; a "+N more" card reveals the rest
+      const viewKey = `files:${current.id}`;
+      const fileCap = limitFor(viewKey, 60);
+      const degree = new globalThis.Map<string, number>();
+      linkCounts.forEach((c, key) => {
+        const [a, b] = key.split('|');
+        degree.set(a, (degree.get(a) ?? 0) + c.imports + c.calls);
+        degree.set(b, (degree.get(b) ?? 0) + c.imports + c.calls);
+      });
+      const folders = Array.from(folderStats.entries()).sort((a, b) => b[1].files - a[1].files);
+      const filesSorted = [...directFiles].sort((a, b) =>
+        (degree.get(b.id) ?? 0) - (degree.get(a.id) ?? 0) || pathOf(a).localeCompare(pathOf(b)));
+      const shownFiles = filesSorted.slice(0, fileCap);
+      const hiddenFiles = filesSorted.length - shownFiles.length;
+
+      const items: { id: string; label: string; type: string; metadata: Record<string, unknown> }[] = [
+        ...folders.map(([key, st]) => ({
+          id: key,
+          label: key.replace(/^folder:/, '').split('/').pop() + '/',
+          type: 'folder',
+          metadata: {
+            path: key.replace(/^folder:/, ''),
+            file_count: st.files,
+            functions_count: st.functions,
+            classes_count: st.classes,
+            source_files: st.source,
+            test_files: st.test,
+            docs_files: st.docs,
+          },
+        })),
+        ...shownFiles.map(f => ({ id: f.id, label: f.label, type: 'file', metadata: f.metadata })),
+      ];
+
+      const shown = new Set(items.map(i => i.id));
+      const visibleLinks = Array.from(linkCounts.entries())
+        .filter(([key]) => { const [a, b] = key.split('|'); return shown.has(a) && shown.has(b); })
+        .sort((x, y) => (y[1].imports + y[1].calls) - (x[1].imports + x[1].calls));
+      const positions = layeredLayout(
+        items.map(i => i.id),
+        visibleLinks.map(([key, c]) => { const [a, b] = key.split('|'); return { a, b, w: c.imports + c.calls }; }),
+      );
+
+      const nodes: Node[] = items.map(it => ({
+        id: it.id,
+        type: 'realNode',
+        position: positions.get(it.id) ?? { x: 0, y: 0 },
+        data: { label: it.label, type: it.type, metadata: it.metadata },
+      }));
+      if (hiddenFiles > 0) {
+        const maxY = Math.max(0, ...nodes.map(n => n.position.y));
+        nodes.push({
+          id: `more:${viewKey}`,
+          type: 'realNode',
+          position: { x: 0, y: maxY + 140 },
+          data: { label: `Show more: ${shownFiles.length} of ${filesSorted.length} files shown`, displayName: `+${hiddenFiles} more files`, type: 'more', metadata: { more_key: viewKey, more_base: fileCap } },
         });
       }
+
+      const edgesMap = new globalThis.Map<string, Edge>();
+      // Strongest links first; cap so the map stays legible
+      visibleLinks.slice(0, 400).forEach(([key, c]) => {
+        const [a, b] = key.split('|');
+        const parts: string[] = [];
+        if (c.imports) parts.push(`${c.imports} import${c.imports === 1 ? '' : 's'}`);
+        if (c.calls) parts.push(`${c.calls} call${c.calls === 1 ? '' : 's'}`);
+        addEdge(edgesMap, `agg:${key}`, a, b, c.imports ? 'FILE_IMPORTS_FILE' : 'PROJECTED_DEPENDENCY', parts.join(', '), { imports: c.imports, calls: c.calls, aggregated: true });
+      });
 
       return { nodes, edges: Array.from(edgesMap.values()) };
     }
 
     // ──────────────────────────────────────────────────────────────────────────
     // LEVEL 2 — File Detail View
-    // Center: the file  |  Inner ring: functions/classes it contains
-    //                   |  Outer ring: files it imports / files that import it
+    // Left: files that import it  |  Centre: the file, its functions and classes below
+    // Right: files it imports. Every list is complete behind a "+N more" card.
     // ──────────────────────────────────────────────────────────────────────────
     if (current.type === 'file') {
       const fileId = current.id;
-      const fileNode = rawNodes.find(n => n.id === fileId);
+      const fileNode = graphIndex.byId.get(fileId);
       const nodesMap = new globalThis.Map<string, Node>();
       const edgesMap = new globalThis.Map<string, Edge>();
+      const COL_X = 600, ROW = 92;
 
-      // ── Center: the selected file ──
-      addNode(nodesMap, fileId,
-        fileNode?.label ?? fileId.split('/').pop() ?? fileId,
-        'file', 500, 360, fileNode?.metadata ?? {}, { isFocused: true }
-      );
+      addNode(nodesMap, fileId, fileNode?.label ?? fileId, 'file', 0, 0, fileNode?.metadata ?? {}, { isFocused: true });
 
-      // ── Inner ring: functions and classes contained in this file ──
-      const contained = rawNodes.filter(n => {
-        if (n.id === fileId || (n.type !== 'function' && n.type !== 'class')) return false;
-        const fp = (n.metadata.file_path as string) ?? (n.metadata.path as string) ?? '';
-        const fname = fileId.split('/').pop()!;
-        return fp === fileId || fp.endsWith(fileId) || fileId.endsWith(fp)
-          || (fname && (fp.includes(fname) || fileId.includes(fp.split('/').pop()!)));
-      }).slice(0, 10);
-
-      // ── Inner ring: contained functions/classes (cap 8, wider ring) ──
-      const innerR = 210;
-      const cappedContained = contained.slice(0, 8);
-      cappedContained.forEach((n, idx) => {
-        const angle = (idx / Math.max(cappedContained.length, 1)) * Math.PI * 2 - Math.PI / 2;
-        addNode(nodesMap, n.id, n.label, n.type,
-          Math.cos(angle) * innerR + 550, Math.sin(angle) * innerR + 400, n.metadata);
-        addEdge(edgesMap, `contains:${fileId}→${n.id}`, fileId, n.id,
-          n.type === 'class' ? 'FILE_CONTAINS_CLASS' : 'FILE_CONTAINS_FUNCTION', 'contains');
+      // Functions and classes this file defines, in source order (from its FILE_CONTAINS_* edges)
+      const symKey = `symbols:${fileId}`;
+      const symbolIds = graphIndex.symbolsOfFile.get(fileId) ?? [];
+      const symLimit = limitFor(symKey, 24);
+      const SYM_COLS = 2;
+      symbolIds.slice(0, symLimit).forEach((sid, idx) => {
+        const s = graphIndex.byId.get(sid);
+        if (!s) return;
+        addNode(nodesMap, s.id, s.label, s.type,
+          (idx % SYM_COLS) * 250 - 125, 150 + Math.floor(idx / SYM_COLS) * ROW, s.metadata);
+        addEdge(edgesMap, `contains:${fileId}→${s.id}`, fileId, s.id,
+          s.type === 'class' ? 'FILE_CONTAINS_CLASS' : 'FILE_CONTAINS_FUNCTION', 'contains');
       });
-
-      // ── Outer ring: neighboring files from function call chain ──
-      const containedIds = new Set<string>();
-      rawEdges.forEach(e => {
-        if ((e.type === 'FILE_CONTAINS_FUNCTION' || e.type === 'FILE_CONTAINS_CLASS') && e.source === fileId) {
-          containedIds.add(e.target);
-        }
-      });
-      cappedContained.forEach(n => containedIds.add(n.id));
-
-      const l2FnToFile = new globalThis.Map<string, string>();
-      rawEdges.forEach(e => {
-        if (e.type === 'FILE_CONTAINS_FUNCTION' || e.type === 'FILE_CONTAINS_CLASS') l2FnToFile.set(e.target, e.source);
-      });
-      rawNodes.forEach(n => {
-        if ((n.type === 'function' || n.type === 'class') && !l2FnToFile.has(n.id)) {
-          const fp = (n.metadata.file_path as string) ?? (n.metadata.path as string) ?? '';
-          if (fp) l2FnToFile.set(n.id, fp);
-        }
-      });
-
-      const importsMap = new globalThis.Map<string, RealGraphNode>(); // files we call into
-      const importedByMap = new globalThis.Map<string, RealGraphNode>(); // files that call into us
-      rawEdges.forEach(e => {
-        if (e.type === 'FILE_IMPORTS_FILE') {
-          if (e.source === fileId && !importsMap.has(e.target)) {
-            const n = rawNodes.find(rn => rn.id === e.target);
-            if (n) importsMap.set(e.target, n);
-          }
-          if (e.target === fileId && !importedByMap.has(e.source)) {
-            const n = rawNodes.find(rn => rn.id === e.source);
-            if (n) importedByMap.set(e.source, n);
-          }
-        }
-      });
-
-      if (importsMap.size === 0 && importedByMap.size === 0) {
-        rawEdges.forEach(e => {
-          if (e.type !== 'FUNCTION_CALLS_FUNCTION') return;
-          const callerFile = l2FnToFile.get(e.source);
-          const calleeFile = l2FnToFile.get(e.target);
-          if (callerFile === fileId && calleeFile && calleeFile !== fileId && !importsMap.has(calleeFile)) {
-            const n = rawNodes.find(rn => rn.id === calleeFile);
-            if (n) importsMap.set(calleeFile, n);
-          }
-          if (calleeFile === fileId && callerFile && callerFile !== fileId && !importedByMap.has(callerFile)) {
-            const n = rawNodes.find(rn => rn.id === callerFile);
-            if (n) importedByMap.set(callerFile, n);
-          }
-        });
+      if (symbolIds.length > symLimit) {
+        const rows = Math.ceil(symLimit / SYM_COLS);
+        addNode(nodesMap, `more:${symKey}`, `Show more: ${symLimit} of ${symbolIds.length} symbols shown`, 'more',
+          -125, 150 + rows * ROW, { more_key: symKey, more_base: symLimit }, { displayName: `+${symbolIds.length - symLimit} more` });
       }
 
-      const outerR = 430;
-      const importSlice = Array.from(importsMap.values()).slice(0, 6);
-      const importedBySlice = Array.from(importedByMap.values()).filter(n => !importsMap.has(n.id)).slice(0, 6);
+      // Neighbouring files: imports (right) and imported-by (left).
+      // Without import data, fall back to files linked by calls.
+      let imports = Array.from(graphIndex.importsOf.get(fileId) ?? []);
+      let importers = Array.from(graphIndex.importedBy.get(fileId) ?? []);
+      let projected = false;
+      if (imports.length === 0 && importers.length === 0) {
+        projected = true;
+        const outF = new Set<string>(), inF = new Set<string>();
+        symbolIds.forEach(sid => {
+          (graphIndex.calleesOf.get(sid) ?? []).forEach(e => {
+            const f = graphIndex.fileOfSymbol.get(e.target); if (f && f !== fileId) outF.add(f);
+          });
+          (graphIndex.callersOf.get(sid) ?? []).forEach(e => {
+            const f = graphIndex.fileOfSymbol.get(e.source); if (f && f !== fileId) inF.add(f);
+          });
+        });
+        imports = Array.from(outF);
+        importers = Array.from(inF);
+      }
+      if (!showTestsAndConfig) {
+        const keep = (id: string) => {
+          const n = graphIndex.byId.get(id);
+          return !n || ((n.metadata.category as string) || 'source') === 'source';
+        };
+        imports = imports.filter(keep);
+        importers = importers.filter(keep);
+      }
+      const byName = (a: string, b: string) => (graphIndex.byId.get(a)?.label ?? a).localeCompare(graphIndex.byId.get(b)?.label ?? b);
+      imports.sort(byName);
+      importers = importers.filter(id => !imports.includes(id)).sort(byName);
 
-      // Imports: right semicircle (−90° to +90°)
-      importSlice.forEach((n, idx) => {
-        const span = Math.min(importSlice.length - 1, 4) * (Math.PI * 0.9 / 4);
-        const startAngle = -span / 2;
-        const angle = importSlice.length <= 1 ? 0 : startAngle + (idx / (importSlice.length - 1)) * span;
-        addNode(nodesMap, n.id, n.label, 'file',
-          Math.cos(angle) * outerR + 550, Math.sin(angle) * outerR + 400, n.metadata);
-        const rawEdge = rawEdges.find(re => re.type === 'FILE_IMPORTS_FILE' && re.source === fileId && re.target === n.id);
-        if (rawEdge) {
-          addEdge(edgesMap, `imports:${fileId}→${n.id}`, fileId, n.id, 'FILE_IMPORTS_FILE', 'file imports file', rawEdge.properties);
-        } else {
-          addEdge(edgesMap, `imports:${fileId}→${n.id}`, fileId, n.id, 'PROJECTED_DEPENDENCY', 'projected dependency', { confidence: 'inferred', resolution_method: 'projected' });
+      const placeColumn = (ids: string[], side: 1 | -1, key: string, edgeDir: 'out' | 'in') => {
+        const limit = limitFor(key, 12);
+        const shownIds = ids.slice(0, limit).filter(id => graphIndex.byId.has(id));
+        const total = shownIds.length + (ids.length > limit ? 1 : 0);
+        const startY = -((total - 1) / 2) * ROW + 150;
+        shownIds.forEach((id, idx) => {
+          const n = graphIndex.byId.get(id)!;
+          // Neighbours come from many folders: show "folder/file" so same-named files differ
+          const parts = n.label.replace(/\\/g, '/').split('/');
+          addNode(nodesMap, n.id, n.label, 'file', side * COL_X, startY + idx * ROW, n.metadata,
+            { displayName: parts.slice(-2).join('/') });
+          const [src, tgt] = edgeDir === 'out' ? [fileId, n.id] : [n.id, fileId];
+          const real = !projected;
+          addEdge(edgesMap, `${edgeDir}:${src}→${tgt}`, src, tgt,
+            real ? 'FILE_IMPORTS_FILE' : 'PROJECTED_DEPENDENCY', real ? 'imports' : 'calls into',
+            real ? {} : { confidence: 'inferred', resolution_method: 'projected' });
+        });
+        if (ids.length > limit) {
+          addNode(nodesMap, `more:${key}`, `Show more: ${limit} of ${ids.length} files shown`, 'more',
+            side * COL_X, startY + shownIds.length * ROW, { more_key: key, more_base: limit }, { displayName: `+${ids.length - limit} more` });
         }
-      });
-
-      // ImportedBy: left semicircle (90° to 270°)
-      importedBySlice.forEach((n, idx) => {
-        const span = Math.min(importedBySlice.length - 1, 4) * (Math.PI * 0.9 / 4);
-        const startAngle = Math.PI - span / 2;
-        const angle = importedBySlice.length <= 1 ? Math.PI : startAngle + (idx / (importedBySlice.length - 1)) * span;
-        addNode(nodesMap, n.id, n.label, 'file',
-          Math.cos(angle) * outerR + 550, Math.sin(angle) * outerR + 400, n.metadata);
-        const rawEdge = rawEdges.find(re => re.type === 'FILE_IMPORTS_FILE' && re.source === n.id && re.target === fileId);
-        if (rawEdge) {
-          addEdge(edgesMap, `importedby:${n.id}→${fileId}`, n.id, fileId, 'FILE_IMPORTS_FILE', 'file imports file', rawEdge.properties);
-        } else {
-          addEdge(edgesMap, `importedby:${n.id}→${fileId}`, n.id, fileId, 'PROJECTED_DEPENDENCY', 'projected dependency', { confidence: 'inferred', resolution_method: 'projected' });
-        }
-      });
+      };
+      placeColumn(imports, 1, `imports:${fileId}`, 'out');
+      placeColumn(importers, -1, `importers:${fileId}`, 'in');
 
       return { nodes: Array.from(nodesMap.values()), edges: Array.from(edgesMap.values()) };
     }
 
     // ── LEVEL 3a: Function Detail ──
-    // Top: siblings (module context) | Left: callers | Center | Right: callees
+    // Top: siblings from the same file (optional) | Left: callers | Centre | Right: callees
     if (current.type === 'function') {
       const fnId = current.id;
-      const fnNode = rawNodes.find(n => n.id === fnId);
+      const fnNode = graphIndex.byId.get(fnId);
       const nodesMap = new globalThis.Map<string, Node>();
       const edgesMap = new globalThis.Map<string, Edge>();
-      const cx3 = 530, cy3 = 420;
+      const ROW = 100, COL_X = 420;
 
       addNode(nodesMap, fnId, fnNode?.label ?? fnId.split(':').pop() ?? fnId,
-        'function', cx3, cy3, fnNode?.metadata ?? {}, { isFocused: true });
+        'function', 0, 0, fnNode?.metadata ?? {}, { isFocused: true });
 
-      // Top row: up to 5 sibling functions from same file (module context, no file node)
-      const fnFileId = (fnNode?.metadata.file_path as string) ?? (fnNode?.metadata.path as string) ?? '';
+      const fnFileId = graphIndex.fileOfSymbol.get(fnId);
       if (fnFileId && showSiblings) {
-        const fnFname = fnFileId.split('/').pop()!;
-        const siblings = rawNodes.filter(n => {
-          if (n.id === fnId || n.type !== 'function') return false;
-          const fp = (n.metadata.file_path as string) ?? (n.metadata.path as string) ?? '';
-          return fp === fnFileId || fp.endsWith(fnFileId) || fnFileId.endsWith(fp)
-            || (fnFname && (fp.includes(fnFname) || fnFileId.includes(fp.split('/').pop()!)));
-        }).slice(0, 5);
-        const totalW = Math.max(siblings.length - 1, 0) * 220;
-        siblings.forEach((s, idx) => {
-          addNode(nodesMap, s.id, s.label, 'function',
-            cx3 - totalW / 2 + idx * 220, 80, s.metadata, { dimmed: true });
+        const siblings = (graphIndex.symbolsOfFile.get(fnFileId) ?? [])
+          .filter(id => id !== fnId && graphIndex.byId.get(id)?.type === 'function')
+          .slice(0, 8);
+        const totalW = Math.max(siblings.length - 1, 0) * 230;
+        siblings.forEach((sid, idx) => {
+          const s = graphIndex.byId.get(sid)!;
+          addNode(nodesMap, s.id, s.label, 'function', -totalW / 2 + idx * 230, -260, s.metadata, { dimmed: true });
           addEdge(edgesMap, `sibling:${fnId}|${s.id}`, fnId, s.id, 'SIBLING_FUNCTION', 'sibling');
         });
       }
 
-      // Left column: callers (who calls this fn) — 120px vertical spacing
-      const callers: RealGraphNode[] = [];
-      const seenC = new Set<string>([fnId]);
-      rawEdges.forEach(e => {
-        if (e.type === 'FUNCTION_CALLS_FUNCTION' && e.target === fnId && !seenC.has(e.source)) {
-          const src = rawNodes.find(n => n.id === e.source);
-          if (src) { seenC.add(e.source); callers.push(src); }
+      const column = (edges: RealGraphEdge[], pick: 'source' | 'target', side: 1 | -1, key: string) => {
+        const ids = Array.from(new Set(edges.map(e => e[pick]))).filter(id => id !== fnId && graphIndex.byId.has(id));
+        const limit = limitFor(key, 12);
+        const shownIds = ids.slice(0, limit);
+        const total = shownIds.length + (ids.length > limit ? 1 : 0);
+        const startY = -((total - 1) / 2) * ROW;
+        shownIds.forEach((id, idx) => {
+          const n = graphIndex.byId.get(id)!;
+          addNode(nodesMap, n.id, n.label, n.type, side * COL_X, startY + idx * ROW, n.metadata);
+          const raw = edges.find(e => e[pick] === id);
+          const [src, tgt] = pick === 'source' ? [id, fnId] : [fnId, id];
+          addEdge(edgesMap, `${pick}:${src}|${tgt}`, src, tgt, 'FUNCTION_CALLS_FUNCTION', 'calls', raw?.properties);
+        });
+        if (ids.length > limit) {
+          addNode(nodesMap, `more:${key}`, `Show more: ${limit} of ${ids.length} shown`, 'more',
+            side * COL_X, startY + shownIds.length * ROW, { more_key: key, more_base: limit }, { displayName: `+${ids.length - limit} more` });
         }
-      });
-      const callerSlice = callers.slice(0, 6);
-      const callerStartY = cy3 - ((callerSlice.length - 1) / 2) * 120;
-      callerSlice.forEach((c, idx) => {
-        addNode(nodesMap, c.id, c.label, c.type, 160, callerStartY + idx * 120, c.metadata);
-        const rawEdge = rawEdges.find(re => re.type === 'FUNCTION_CALLS_FUNCTION' && re.source === c.id && re.target === fnId);
-        addEdge(edgesMap, `caller:${c.id}|${fnId}`, c.id, fnId, 'FUNCTION_CALLS_FUNCTION', 'calls', rawEdge?.properties);
-      });
-
-      // Right column: callees (what this fn calls) — 120px vertical spacing
-      const callees: RealGraphNode[] = [];
-      const seenE = new Set<string>([fnId]);
-      rawEdges.forEach(e => {
-        if (e.type === 'FUNCTION_CALLS_FUNCTION' && e.source === fnId && !seenE.has(e.target)) {
-          const tgt = rawNodes.find(n => n.id === e.target);
-          if (tgt) { seenE.add(e.target); callees.push(tgt); }
-        }
-      });
-      const calleeSlice = callees.slice(0, 6);
-      const calleeStartY = cy3 - ((calleeSlice.length - 1) / 2) * 120;
-      calleeSlice.forEach((c, idx) => {
-        if (nodesMap.has(c.id)) return;
-        addNode(nodesMap, c.id, c.label, c.type, 900, calleeStartY + idx * 120, c.metadata);
-        const rawEdge = rawEdges.find(re => re.type === 'FUNCTION_CALLS_FUNCTION' && re.source === fnId && re.target === c.id);
-        addEdge(edgesMap, `callee:${fnId}|${c.id}`, fnId, c.id, 'FUNCTION_CALLS_FUNCTION', 'calls', rawEdge?.properties);
-      });
+      };
+      column(graphIndex.callersOf.get(fnId) ?? [], 'source', -1, `callers:${fnId}`);
+      column(graphIndex.calleesOf.get(fnId) ?? [], 'target', 1, `callees:${fnId}`);
 
       return { nodes: Array.from(nodesMap.values()), edges: Array.from(edgesMap.values()) };
     }
 
     // ── LEVEL 3b: Class Detail ──
-    // Above: parent classes | Center | Right: subclasses | Below: methods grid
+    // Above: parent classes | Centre | Right: subclasses | Below: methods grid
     if (current.type === 'class') {
       const classId = current.id;
-      const classNode = rawNodes.find(n => n.id === classId);
+      const classNode = graphIndex.byId.get(classId);
       const nodesMap = new globalThis.Map<string, Node>();
       const edgesMap = new globalThis.Map<string, Edge>();
 
       addNode(nodesMap, classId, classNode?.label ?? classId.split(':').pop() ?? classId,
-        'class', 530, 380, classNode?.metadata ?? {}, { isFocused: true });
+        'class', 0, 0, classNode?.metadata ?? {}, { isFocused: true });
 
-      // Methods below — 3-column grid, 200px x-gap, 110px y-gap
-      const methods = rawNodes.filter(n => {
-        const cn = (n.metadata.class_name as string) ?? '';
-        return n.type === 'function' && cn !== '' && cn === classNode?.label;
-      }).slice(0, 9);
-      const cols = Math.min(methods.length, 3);
-      methods.forEach((m, idx) => {
-        const col = idx % cols;
-        const row = Math.floor(idx / cols);
-        const totalW = Math.max(cols - 1, 0) * 200;
-        addNode(nodesMap, m.id, m.label, 'function',
-          530 - totalW / 2 + col * 200, 560 + row * 110, m.metadata);
+      // Methods: functions in the same file whose class is this one
+      const classFile = graphIndex.fileOfSymbol.get(classId);
+      const methodKey = `methods:${classId}`;
+      const methods = (classFile ? graphIndex.symbolsOfFile.get(classFile) ?? [] : [])
+        .map(id => graphIndex.byId.get(id)!)
+        .filter(n => n && n.type === 'function' && (n.metadata.class_name as string) === classNode?.label);
+      const mLimit = limitFor(methodKey, 18);
+      const cols = 3;
+      methods.slice(0, mLimit).forEach((m, idx) => {
+        addNode(nodesMap, m.id, m.label, 'function', (idx % cols - 1) * 240, 170 + Math.floor(idx / cols) * 100, m.metadata);
         addEdge(edgesMap, `method:${classId}|${m.id}`, classId, m.id, 'CLASS_CONTAINS_FUNCTION', 'method');
       });
+      if (methods.length > mLimit) {
+        addNode(nodesMap, `more:${methodKey}`, `Show more: ${mLimit} of ${methods.length} methods shown`, 'more',
+          -240, 170 + Math.ceil(mLimit / cols) * 100, { more_key: methodKey, more_base: mLimit }, { displayName: `+${methods.length - mLimit} more` });
+      }
 
-      // Parent classes above (y=130)
-      rawEdges.filter(e => e.type === 'INHERITS_FROM' && e.source === classId).slice(0, 2)
+      const inherits = (t: string) => t === 'INHERITS_FROM' || t === 'CLASS_INHERITS_CLASS';
+      rawEdges.filter(e => inherits(e.type) && e.source === classId).slice(0, 4)
         .forEach((e, idx) => {
-          const p = rawNodes.find(n => n.id === e.target);
+          const p = graphIndex.byId.get(e.target);
           if (!p || nodesMap.has(p.id)) return;
-          addNode(nodesMap, p.id, p.label, 'class', 530 + idx * 240 - 120, 130, p.metadata);
+          addNode(nodesMap, p.id, p.label, 'class', idx * 240 - 120, -200, p.metadata);
           addEdge(edgesMap, `parent:${e.id}`, e.source, e.target, 'INHERITS_FROM', 'inherits');
         });
 
-      // Subclasses on right (x=860, 120px y-gap)
-      const childEdges = rawEdges.filter(e => e.type === 'INHERITS_FROM' && e.target === classId);
-      const childStartY = 380 - ((Math.min(childEdges.length, 4) - 1) / 2) * 120;
-      childEdges.slice(0, 4).forEach((e, idx) => {
-        const ch = rawNodes.find(n => n.id === e.source);
+      const childEdges = rawEdges.filter(e => inherits(e.type) && e.target === classId);
+      const shownChildren = childEdges.slice(0, 8);
+      const childStartY = -((shownChildren.length - 1) / 2) * 100;
+      shownChildren.forEach((e, idx) => {
+        const ch = graphIndex.byId.get(e.source);
         if (!ch || nodesMap.has(ch.id)) return;
-        addNode(nodesMap, ch.id, ch.label, 'class', 860, childStartY + idx * 120, ch.metadata);
+        addNode(nodesMap, ch.id, ch.label, 'class', 480, childStartY + idx * 100, ch.metadata);
         addEdge(edgesMap, `child:${e.id}`, e.source, e.target, 'INHERITS_FROM', 'inherited by');
       });
 
@@ -1008,15 +808,9 @@ const GraphExplorerInner: React.FC = () => {
 
     return { nodes: [], edges: [] };
 
-  }, [navPath, rawNodes, rawEdges, isRealGraph, showSiblings, searchStops]);
+  }, [navPath, rawNodes, rawEdges, showSiblings, searchStops, graphIndex, showTestsAndConfig, limitFor]);
 
 
-
-  // Mock node for CodeInspector when no real graph loaded
-  const selectedMockNode = useMemo(() => {
-    if (isRealGraph) return null;
-    return mockFileNodes.find(n => n.id === selectedFileId) || null;
-  }, [isRealGraph, selectedFileId]);
 
   // Layout hook for subsystem minimap
   const { subsystems, layoutNodes } = useExplorerLayout(
@@ -1028,12 +822,23 @@ const GraphExplorerInner: React.FC = () => {
   // Camera controls
   const { zoomToNode, resetCamera } = useExplorerCamera();
 
-  const [localNodes, setLocalNodes, onNodesChange] = useNodesState([]);
-  const [localEdges, setLocalEdges, onEdgesChange] = useEdgesState([]);
+  const [localNodes, setLocalNodes, onNodesChange] = useNodesState<Node>([]);
+  const [localEdges, setLocalEdges, onEdgesChange] = useEdgesState<Edge>([]);
   const { fitView } = useReactFlow();
   // Store fitView in a ref so it's not a useEffect dep (React Flow guarantees it's stable)
   const fitViewRef = React.useRef(fitView);
   React.useEffect(() => { fitViewRef.current = fitView; });
+  // Width of the details panel over the right of the canvas (set each render below),
+  // so fitting the view never puts the focused node underneath it.
+  const panelWidthRef = React.useRef(0);
+  const fitGraph = useCallback((opts: { nodes?: { id: string }[]; duration?: number } = {}) => {
+    fitViewRef.current?.({
+      nodes: opts.nodes,
+      duration: opts.duration ?? 500,
+      maxZoom: 1.25,
+      padding: { top: '120px', bottom: '56px', left: '72px', right: `${panelWidthRef.current + 56}px` },
+    });
+  }, []);
 
   // Sync projected graph to React Flow — runs only when projectedGraph changes
   useEffect(() => {
@@ -1041,7 +846,7 @@ const GraphExplorerInner: React.FC = () => {
     setLocalEdges(projectedGraph.edges as any);
     if (projectedGraph.nodes.length > 0) {
       // Delay allows React Flow to measure node dimensions before fitting viewport
-      const t = setTimeout(() => { fitViewRef.current({ padding: 0.25, duration: 400 }); }, 200);
+      const t = setTimeout(() => fitGraph({ duration: 400 }), 220);
       return () => clearTimeout(t);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1053,10 +858,15 @@ const GraphExplorerInner: React.FC = () => {
     const activeNodeId = hoveredNodeId || selectedEntityId || selectedFileId;
     return localEdges.map(edge => {
       const isConnected = activeNodeId && (edge.source === activeNodeId || edge.target === activeNodeId);
+      const direction = !activeNodeId ? undefined
+        : edge.source === activeNodeId ? 'out'
+        : edge.target === activeNodeId ? 'in'
+        : undefined;
       return {
         ...edge,
         data: {
           ...edge.data,
+          direction,
           isHighlighted: isConnected,
           opacity: activeNodeId 
             ? (isConnected ? 0.95 : 0.04) 
@@ -1071,12 +881,26 @@ const GraphExplorerInner: React.FC = () => {
   // Dynamic Navigation Driller
   const handleExploreNode = useCallback((
     id: string, 
-    type: 'file' | 'class' | 'function', 
+    type: 'file' | 'class' | 'function' | 'folder', 
     focusTarget?: 'center' | 'containment' | 'dependencies'
   ) => {
     setIsDetailsCollapsed(false);
     const matchedNode = rawNodes.find(n => n.id === id);
-    const label = matchedNode?.label ?? id.split('/').pop() ?? id;
+    const label = type === 'folder'
+      ? id.replace(/^folder:/, '').split('/').pop() + '/'
+      : (matchedNode?.label ?? id).split('/').pop() ?? id;
+    if (type === 'folder') {
+      setNavPath(prev => {
+        const existsIdx = prev.findIndex(item => item.id === id);
+        if (existsIdx !== -1) return prev.slice(0, existsIdx + 1);
+        // Keep the trail as Repository › parent folders › this folder
+        const base = prev.filter(item => item.type === 'system' || (item.type === 'folder' && id.startsWith(item.id + '/')));
+        return [...base, { id, label, type: 'folder' }];
+      });
+      selectFile(null);
+      setSelectedEntityId(null);
+      return;
+    }
     
     if (!focusTarget) {
       setShowSiblings(false);
@@ -1097,21 +921,16 @@ const GraphExplorerInner: React.FC = () => {
       setSelectedEntityId(id);
     }
 
-    // Centering visual camera feedback
-    setTimeout(() => {
-      if (fitViewRef.current) {
-        if (focusTarget === 'containment') {
-          const targets = localNodes.filter(n => n.data?.type === 'function' || n.data?.type === 'class');
-          if (targets.length > 0) fitViewRef.current({ nodes: targets, duration: 600, padding: 1.3 });
-        } else if (focusTarget === 'dependencies') {
-          const targets = localNodes.filter(n => n.data?.type === 'file' && n.id !== id);
-          if (targets.length > 0) fitViewRef.current({ nodes: targets, duration: 600, padding: 1.3 });
-        } else {
-          fitViewRef.current({ nodes: [{ id }], duration: 600, padding: 1.5 });
-        }
-      }
-    }, 100);
-  }, [rawNodes, selectFile, localNodes]);
+    // Focus buttons in the panel fit just those parts of the view
+    if (focusTarget === 'containment' || focusTarget === 'dependencies') {
+      setTimeout(() => {
+        const targets = localNodes.filter(n => focusTarget === 'containment'
+          ? (n.data?.type === 'function' || n.data?.type === 'class')
+          : (n.data?.type === 'file' && n.id !== id));
+        if (targets.length > 0) fitGraph({ nodes: [{ id }, ...targets], duration: 600 });
+      }, 100);
+    }
+  }, [rawNodes, selectFile, localNodes, fitGraph]);
 
   // Breadcrumbs Trail click handler
   const handleBreadcrumbClick = useCallback((idx: number) => {
@@ -1121,7 +940,7 @@ const GraphExplorerInner: React.FC = () => {
     setNavPath(prev => {
       const sliced = prev.slice(0, idx + 1);
       const target = sliced[sliced.length - 1];
-      if (target.id === 'system') {
+      if (target.id === 'system' || target.type === 'folder') {
         selectFile(null);
         setSelectedEntityId(null);
       } else if (target.type === 'file') {
@@ -1134,17 +953,89 @@ const GraphExplorerInner: React.FC = () => {
     });
   }, [selectFile]);
 
+  // ── The current view lives in the URL (?node=…), so views can be shared and Back works ──
+  const [searchParams, setSearchParams] = useSearchParams();
+  const buildTrail = useCallback((id: string): NavPathItem[] | null => {
+    const root: NavPathItem = { id: 'system', label: 'Repository', type: 'system' };
+    const folderTrail = (path: string) => {
+      const parts = path.split('/').filter(Boolean);
+      return parts.map((_, i) => ({ id: `folder:${parts.slice(0, i + 1).join('/')}`, label: parts[i] + '/', type: 'folder' as const }));
+    };
+    const fileTrail = (fileId: string): NavPathItem[] | null => {
+      const f = graphIndex.byId.get(fileId);
+      if (!f) return null;
+      const p = ((f.metadata.rel_path as string) || (f.metadata.path as string) || f.label).replace(/\\/g, '/');
+      const dir = p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '';
+      return [...folderTrail(dir), { id: fileId, label: p.split('/').pop() ?? p, type: 'file' }];
+    };
+    if (id === 'system') return [root];
+    if (id.startsWith('folder:')) return [root, ...folderTrail(id.slice(7))];
+    const n = graphIndex.byId.get(id);
+    if (!n) return null;
+    if (n.type === 'file') { const t = fileTrail(id); return t ? [root, ...t] : null; }
+    if (n.type === 'function' || n.type === 'class') {
+      const fileId = graphIndex.fileOfSymbol.get(id);
+      const t = fileId ? fileTrail(fileId) : [];
+      return [root, ...(t ?? []), { id, label: n.label, type: n.type }];
+    }
+    return null;
+  }, [graphIndex]);
+
+  const currentViewId = navPath[navPath.length - 1]?.id ?? 'system';
+  const urlViewId = searchParams.get('node') ?? 'system';
+  const lastSyncedRef = React.useRef<string | null>(null);
+  // URL → view (first load with a link, and Back/Forward)
+  useEffect(() => {
+    if (!isRealGraph || urlViewId === currentViewId || urlViewId === lastSyncedRef.current) return;
+    const trail = buildTrail(urlViewId);
+    lastSyncedRef.current = urlViewId;
+    if (!trail) return;
+    // Syncing from the URL (an external store) is what this effect is for
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setNavPath(trail);
+    const last = trail[trail.length - 1];
+    if (last.type === 'file') { selectFile(last.id); setSelectedEntityId(null); }
+    else if (last.type === 'function' || last.type === 'class') { selectFile(null); setSelectedEntityId(last.id); }
+    else { selectFile(null); setSelectedEntityId(null); }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [urlViewId, isRealGraph, buildTrail]);
+  // View → URL (each drill-down is a history entry)
+  useEffect(() => {
+    if (!isRealGraph || currentViewId === 'multi-search') return;
+    if (currentViewId === urlViewId) { lastSyncedRef.current = currentViewId; return; }
+    if (lastSyncedRef.current === urlViewId || lastSyncedRef.current === null) {
+      lastSyncedRef.current = currentViewId;
+      const next = new URLSearchParams(searchParams);
+      if (currentViewId === 'system') next.delete('node'); else next.set('node', currentViewId);
+      setSearchParams(next);
+    }
+    // Runs only when the view changes, never because the graph finished loading
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentViewId]);
+
   const selectedSubsystem = useMemo(() => {
     return subsystems.find(s => s.id === selectedSubsystemId) || null;
   }, [subsystems, selectedSubsystemId]);
 
   const selectedFileNode = useMemo(() => {
-    return rawNodes.find(n => n.id === selectedFileId) || null;
-  }, [rawNodes, selectedFileId]);
+    return selectedFileId ? graphIndex.byId.get(selectedFileId) ?? null : null;
+  }, [graphIndex, selectedFileId]);
 
   const selectedEntityNode = useMemo(() => {
-    return rawNodes.find(n => n.id === selectedEntityId) || null;
-  }, [rawNodes, selectedEntityId]);
+    return selectedEntityId ? graphIndex.byId.get(selectedEntityId) ?? null : null;
+  }, [graphIndex, selectedEntityId]);
+
+  const panelVisible = !!(selectedSubsystem || selectedFileNode || selectedEntityNode || selectedEdge) && !isDetailsCollapsed;
+  const panelWidth = panelVisible ? (isDetailsExpanded ? 650 : 380) : 0;
+  // Re-fit when the panel opens, closes or changes width
+  const prevPanelWidth = React.useRef(panelWidth);
+  useEffect(() => {
+    panelWidthRef.current = panelWidth;
+    if (prevPanelWidth.current === panelWidth) return;
+    prevPanelWidth.current = panelWidth;
+    const t = setTimeout(() => fitGraph({ duration: 350 }), 320);
+    return () => clearTimeout(t);
+  }, [panelWidth, fitGraph]);
 
   const getLatestCommitForNode = useCallback((n: RealGraphNode | null) => {
     if (!n || !gitActivity || !gitActivity.recentCommits) return null;
@@ -1189,19 +1080,6 @@ const GraphExplorerInner: React.FC = () => {
     );
   }, [rawNodes, searchQuery, filterType]);
 
-  const filteredMockNodes = useMemo(() => {
-    const q = searchQuery.toLowerCase();
-    return mockFileNodes.filter(n =>
-      (filterType === 'all' || n.type === filterType) &&
-      (q === '' || n.name.toLowerCase().includes(q) || n.path.toLowerCase().includes(q))
-    );
-  }, [searchQuery, filterType]);
-
-  const nodeTypeColors: Record<string, string> = useMemo(() => {
-    const map: Record<string, string> = {};
-    Object.entries(realNodeTypeConfig).forEach(([k, v]) => { map[k] = v.color; });
-    return map;
-  }, []);
 
   // Node click handler
   const onNodeClick: NodeMouseHandler = useCallback((_event, node) => {
@@ -1212,12 +1090,19 @@ const GraphExplorerInner: React.FC = () => {
       selectSubsystem(subId);
     } else {
       const nodeType = node.data?.type ?? 'file';
-      handleExploreNode(node.id, nodeType);
-      if (node.position) {
-        zoomToNode(node.position.x + 80, node.position.y + 32, 1.15);
+      if (node.id.startsWith('more:')) {
+        // Reveal the next batch of a capped list
+        const meta = (node.data?.metadata ?? {}) as { more_key?: string; more_base?: number };
+        if (meta.more_key) {
+          const key = meta.more_key;
+          const base = meta.more_base ?? 0;
+          setRevealLimits(prev => ({ ...prev, [key]: base + Math.max(base, 12) }));
+        }
+        return;
       }
+      handleExploreNode(node.id, nodeType as 'file' | 'class' | 'function' | 'folder');
     }
-  }, [selectSubsystem, handleExploreNode, zoomToNode]);
+  }, [selectSubsystem, handleExploreNode, setSelectedEdge]);
 
   // Edge click handler
   const onEdgeClick = useCallback((_event: React.MouseEvent, edge: Edge) => {
@@ -1252,9 +1137,7 @@ const GraphExplorerInner: React.FC = () => {
     
     // Fit view to the search stops
     setTimeout(() => {
-      if (fitViewRef.current) {
-        fitViewRef.current({ duration: 600, padding: 0.2 });
-      }
+      fitGraph({ duration: 600 });
     }, 200);
   };
 
@@ -1279,9 +1162,7 @@ const GraphExplorerInner: React.FC = () => {
         q === '' || n.label.toLowerCase().includes(q) || (n.metadata.file_path as string | undefined)?.toLowerCase().includes(q)
       );
     }
-    return mockFileNodes.filter(n =>
-      q === '' || n.name.toLowerCase().includes(q) || n.path.toLowerCase().includes(q)
-    );
+    return [];
   }, [isRealGraph, rawNodes, searchQuery]);
 
   const typeFilterCounts = useMemo(() => {
@@ -1324,7 +1205,7 @@ const GraphExplorerInner: React.FC = () => {
               <div className="w-full border-t border-[#222222] my-1" />
               <div className="flex flex-col items-center gap-4 text-[#A0A0A0] font-mono text-[10px]">
                 <GitBranch size={16} className="text-[#FF6B1A]" />
-                <span>{isRealGraph ? rawNodes.length : filteredMockNodes.length} N</span>
+                <span>{rawNodes.length} N</span>
               </div>
             </div>
           ) : (
@@ -1349,11 +1230,11 @@ const GraphExplorerInner: React.FC = () => {
                 <div className="flex items-center gap-4 text-[10px] text-slate-400 font-mono my-3 px-1">
                   <div className="flex items-center gap-1.5">
                     <span className="w-1.5 h-1.5 rounded-full bg-[#10B981]" />
-                    <span>Nodes: {isRealGraph ? rawNodes.length : filteredMockNodes.length}</span>
+                    <span>Nodes: {rawNodes.length}</span>
                   </div>
                   <div className="flex items-center gap-1.5">
                     <span className="w-1.5 h-1.5 rounded-full bg-[#3B82F6]" />
-                    <span>Edges: {isRealGraph ? rawEdges.length : mockDependencyEdges.length}</span>
+                    <span>Edges: {rawEdges.length}</span>
                   </div>
                 </div>
 
@@ -1475,7 +1356,13 @@ const GraphExplorerInner: React.FC = () => {
                     <div key={i} className="shimmer h-8 rounded-lg mx-0.5" />
                   ))
                 ) : isRealGraph ? (
-                  sidebarNodes.map(node => {
+                  <>
+                  {sidebarNodes.length > SIDEBAR_RENDER_LIMIT && (
+                    <div className="px-2.5 py-1.5 text-[10px] text-slate-500">
+                      Showing {SIDEBAR_RENDER_LIMIT.toLocaleString()} of {sidebarNodes.length.toLocaleString()}. Search or filter to narrow the list.
+                    </div>
+                  )}
+                  {sidebarNodes.slice(0, SIDEBAR_RENDER_LIMIT).map(node => {
                     const cfg = realNodeTypeConfig[node.type as string];
                     const isSelected = node.id === selectedFileId || node.id === selectedEntityId;
                     return (
@@ -1497,24 +1384,9 @@ const GraphExplorerInner: React.FC = () => {
                         </span>
                       </button>
                     );
-                  })
-                ) : (
-                  filteredMockNodes.map(node => (
-                    <button
-                      key={node.id}
-                      onClick={() => { handleExploreNode(node.id, 'file'); }}
-                      className={`w-full text-left px-2.5 py-2 rounded-lg transition-all flex items-center gap-2 group border border-transparent ${
-                        selectedFileId === node.id ? 'bg-[#FF6B1A]/15 border border-[#FF6B1A]/20 shadow-md' : 'hover:bg-white/[0.04]'
-                      }`}
-                    >
-                      <div
-                        className="w-1.5 h-1.5 rounded-full flex-shrink-0"
-                        style={{ background: nodeTypeColors[node.type] ?? '#FF6B1A' }}
-                      />
-                      <span className="text-[11px] font-mono text-slate-400 group-hover:text-slate-200 truncate transition-colors">{node.name}</span>
-                    </button>
-                  ))
-                )}
+                  })}
+                  </>
+                ) : null}
               </div>
             </>
           )}
@@ -1543,33 +1415,19 @@ const GraphExplorerInner: React.FC = () => {
                 {showSiblings ? 'Hide Sibling Functions' : 'Show Sibling Functions'}
               </button>
             )}
-            <button
-              onClick={() => {
-                setViewMode(viewMode === 'system' ? 'graph' : 'system');
-                clearSelection();
-                resetCamera();
-              }}
-              className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-[10px] font-mono font-bold uppercase tracking-wider border glass border-white/10 text-slate-350 hover:text-slate-100 hover:border-white/20 active:scale-95 shadow-md"
-            >
-              {viewMode === 'system' ? <Database size={12} /> : <MapIcon size={12} />}
-              Show {viewMode === 'system' ? 'Dependency Graph' : 'System Map'}
-            </button>
+            {['system', 'folder', 'file'].includes(navPath[navPath.length - 1]?.type ?? '') && (
+              <button
+                onClick={() => setShowTestsAndConfig(prev => !prev)}
+                title="Tests, docs and tool config files (lint, build, format) are hidden from the map by default"
+                className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-[10px] font-mono font-bold uppercase tracking-wider border glass active:scale-95 shadow-md ${
+                  showTestsAndConfig ? 'border-amber-500/40 text-amber-300' : 'border-white/10 text-slate-350 hover:text-slate-100 hover:border-white/20'
+                }`}
+              >
+                <FlaskConical size={11} />
+                {showTestsAndConfig ? 'Hide tests & config' : 'Show tests & config'}
+              </button>
+            )}
           </div>
-
-          {/* System Overview tracker */}
-          {viewMode === 'system' && (
-            <SystemMinimap
-              subsystems={subsystems}
-              expandedSubsystemId={expandedSubsystemId}
-              onSubsystemClick={(id) => {
-                const pos = layoutNodes.find(n => n.id === `subsystem:${id}`);
-                if (pos) {
-                  expandSubsystem(id);
-                  zoomToNode(pos.x + pos.width / 2, pos.y + pos.height / 2, 0.85);
-                }
-              }}
-            />
-          )}
 
           {/* Loading / Error states overlays */}
           <AnimatePresence>
@@ -1599,12 +1457,12 @@ const GraphExplorerInner: React.FC = () => {
             onNodeMouseLeave={() => setHoveredNodeId(null)}
             onEdgeMouseEnter={(_, edge) => setHoveredEdge(edge)}
             onEdgeMouseLeave={() => setHoveredEdge(null)}
-            onPaneClick={() => { clearSelection(); setSelectedEntityId(null); resetCamera(); }}
+            onPaneClick={() => { clearSelection(); setSelectedEntityId(null); }}
             nodeTypes={nodeTypes}
             edgeTypes={edgeTypes}
-            fitView
-            fitViewOptions={{ padding: 0.25 }}
-            minZoom={0.15}
+            nodesDraggable={false}
+            nodesConnectable={false}
+            minZoom={0.08}
             maxZoom={2.5}
             proOptions={{ hideAttribution: true }}
             style={{ background: 'transparent' }}
@@ -1613,76 +1471,78 @@ const GraphExplorerInner: React.FC = () => {
             <Background variant={BackgroundVariant.Dots} gap={24} size={1} color="rgba(255,255,255,0.03)" />
           </ReactFlow>
 
-          {/* Edge/Connection Legend */}
-          <div style={{
-            position: 'absolute',
-            bottom: '24px',
-            left: '80px',
-            background: 'rgba(15, 15, 20, 0.75)',
-            backdropFilter: 'blur(12px)',
-            border: '1px solid rgba(255,255,255,0.08)',
-            borderRadius: '12px',
-            padding: '12px 14px',
-            zIndex: 10,
-            display: 'flex',
-            flexDirection: 'column',
-            gap: '8px',
-            width: '210px',
-            pointerEvents: 'none'
-          }}>
+          {/* Edge/Connection Legend (collapsed to a button so it never covers the map) */}
+          <div style={{ position: 'absolute', bottom: '24px', left: '64px', zIndex: 10, display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: '6px' }}>
+            {legendOpen && (
+              <div style={{
+                background: 'rgba(15, 15, 20, 0.92)',
+                backdropFilter: 'blur(12px)',
+                border: '1px solid rgba(255,255,255,0.08)',
+                borderRadius: '12px',
+                padding: '12px 14px',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '8px',
+                width: '210px',
+              }}>
+            {/* Direction: colour, relative to the selected node */}
             <div style={{ fontSize: '9px', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.08em', color: 'rgba(148, 163, 184, 0.55)', borderBottom: '1px solid rgba(255,255,255,0.05)', paddingBottom: '4px' }}>
-              Connection Legend
+              Selected node
             </div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <svg width="24" height="4" style={{ flexShrink: 0 }}>
-                  <line x1="0" y1="2" x2="24" y2="2" stroke="#3b82f6" strokeWidth="2" />
-                </svg>
-                <span style={{ fontSize: '10px', color: 'rgba(255,255,255,0.8)' }}>File Imports (Solid Blue)</span>
-              </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <svg width="24" height="4" style={{ flexShrink: 0 }}>
-                  <line x1="0" y1="2" x2="24" y2="2" stroke="#94a3b8" strokeWidth="1.5" strokeDasharray="4 4" />
-                </svg>
-                <span style={{ fontSize: '10px', color: 'rgba(255,255,255,0.8)' }}>Projected Imports (Dashed Slate)</span>
-              </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <svg width="24" height="4" style={{ flexShrink: 0 }}>
-                  <line x1="0" y1="2" x2="24" y2="2" stroke="#ef4444" strokeWidth="2" />
-                </svg>
-                <span style={{ fontSize: '10px', color: 'rgba(255,255,255,0.8)' }}>Proven Calls (Solid Red)</span>
-              </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <svg width="24" height="4" style={{ flexShrink: 0 }}>
-                  <line x1="0" y1="2" x2="24" y2="2" stroke="#f59e0b" strokeWidth="2" strokeDasharray="4 3" />
-                </svg>
-                <span style={{ fontSize: '10px', color: 'rgba(255,255,255,0.8)' }}>Inferred Calls (Dashed Amber)</span>
-              </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <svg width="24" height="4" style={{ flexShrink: 0 }}>
-                  <line x1="0" y1="2" x2="24" y2="2" stroke="#64748b" strokeWidth="1.5" strokeDasharray="2 4" />
-                </svg>
-                <span style={{ fontSize: '10px', color: 'rgba(255,255,255,0.8)' }}>Unresolved Calls (Muted Dotted)</span>
-              </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <svg width="24" height="4" style={{ flexShrink: 0 }}>
-                  <line x1="0" y1="2" x2="24" y2="2" stroke="#475569" strokeWidth="1.5" strokeDasharray="2 2" />
-                </svg>
-                <span style={{ fontSize: '10px', color: 'rgba(255,255,255,0.8)' }}>Containments (Thin Dashed)</span>
-              </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <svg width="24" height="4" style={{ flexShrink: 0 }}>
-                  <line x1="0" y1="2" x2="24" y2="2" stroke="#a855f7" strokeWidth="2.5" />
-                </svg>
-                <span style={{ fontSize: '10px', color: 'rgba(255,255,255,0.8)' }}>Inheritances (Thick Solid)</span>
-              </div>
+              {[
+                { color: EDGE_OUT_COLOR, label: 'Outgoing: what it uses' },
+                { color: EDGE_IN_COLOR, label: 'Incoming: what uses it' },
+              ].map(item => (
+                <div key={item.label} style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <svg width="24" height="8" style={{ flexShrink: 0 }}>
+                    <line x1="0" y1="4" x2="19" y2="4" stroke={item.color} strokeWidth="2" />
+                    <path d="M18,1 L24,4 L18,7 z" fill={item.color} />
+                  </svg>
+                  <span style={{ fontSize: '10px', color: 'rgba(255,255,255,0.8)' }}>{item.label}</span>
+                </div>
+              ))}
             </div>
+
+            {/* Kind of link: line style */}
+            <div style={{ fontSize: '9px', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.08em', color: 'rgba(148, 163, 184, 0.55)', borderBottom: '1px solid rgba(255,255,255,0.05)', paddingBottom: '4px', marginTop: '4px' }}>
+              Link type
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+              {[
+                { dash: undefined, width: 2, label: 'Import' },
+                { dash: '4 4', width: 1.5, label: 'Dependency via calls' },
+                { dash: undefined, width: 1.25, label: 'Call' },
+                { dash: '4 3', width: 1.5, label: 'Call (inferred type)' },
+                { dash: '2 4', width: 1.5, label: 'Call (unresolved)' },
+                { dash: '2 2', width: 1, label: 'Contains' },
+                { dash: undefined, width: 3, label: 'Inherits' },
+              ].map(item => (
+                <div key={item.label} style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <svg width="24" height="4" style={{ flexShrink: 0 }}>
+                    <line x1="0" y1="2" x2="24" y2="2" stroke="rgba(203,213,225,0.75)" strokeWidth={item.width} strokeDasharray={item.dash} />
+                  </svg>
+                  <span style={{ fontSize: '10px', color: 'rgba(255,255,255,0.8)' }}>{item.label}</span>
+                </div>
+              ))}
+            </div>
+                <div style={{ fontSize: '9px', color: 'rgba(148,163,184,0.6)', lineHeight: 1.4 }}>
+                  Hover or select a node to colour its links.
+                </div>
+              </div>
+            )}
+            <button
+              onClick={() => setLegendOpen(o => !o)}
+              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[10px] font-mono font-bold uppercase tracking-wider border glass border-white/10 text-slate-400 hover:text-slate-100 bg-slate-950/80"
+            >
+              <Info size={11} /> {legendOpen ? 'Hide legend' : 'Legend'}
+            </button>
           </div>
         </div>
 
         {/* Side Detail Inspector Panels */}
         <AnimatePresence>
-          {(selectedSubsystem || selectedFileNode || selectedEntityNode || selectedMockNode || selectedEdge) && (
+          {(selectedSubsystem || selectedFileNode || selectedEntityNode || selectedEdge) && (
             <motion.div
               key="details-drawer"
               initial={{ x: '100%' }}
@@ -1776,12 +1636,6 @@ const GraphExplorerInner: React.FC = () => {
                   onCollapse={() => setIsDetailsCollapsed(true)}
                   isExpanded={isDetailsExpanded}
                   onToggleExpand={() => setIsDetailsExpanded(prev => !prev)}
-                />
-              )}
-              {selectedMockNode && !selectedFileNode && (
-                <CodeInspector
-                  node={selectedMockNode}
-                  onClose={clearSelection}
                 />
               )}
               {selectedEdge && (

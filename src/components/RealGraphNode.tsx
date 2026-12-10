@@ -1,9 +1,9 @@
 import React, { memo } from 'react';
-import { Handle, Position } from '@xyflow/react';
+import { Handle, Position, useStore } from '@xyflow/react';
 import type { NodeProps } from '@xyflow/react';
 import {
   Database, FileCode, Zap, Box, PackageOpen,
-  Layout, GitBranch, Globe, Type, Layers, Settings,
+  Layout, GitBranch, Globe, Type, Layers, Settings, Folder, ChevronsDown,
 } from 'lucide-react';
 import type { RealNodeType } from '../services/repoApi';
 
@@ -27,6 +27,14 @@ const typeConfig: Record<string, TypeConfig> = {
     border: 'rgba(218,165,32,0.45)',
     label: 'Repository',
     glow: 'rgba(218,165,32,0.30)',
+  },
+  folder: {
+    icon: Folder,
+    color: '#F59E0B',
+    bg: 'rgba(245,158,11,0.10)',
+    border: 'rgba(245,158,11,0.45)',
+    label: 'Folder',
+    glow: 'rgba(245,158,11,0.30)',
   },
   file: {
     icon: FileCode,
@@ -117,6 +125,14 @@ const typeConfig: Record<string, TypeConfig> = {
     label: 'Page',
     glow: 'rgba(230,74,25,0.30)',
   },
+  more: {
+    icon: ChevronsDown,
+    color: '#94a3b8',
+    bg: 'rgba(148,163,184,0.06)',
+    border: 'rgba(148,163,184,0.35)',
+    label: 'Click to show more',
+    glow: 'rgba(148,163,184,0.25)',
+  },
   config: {
     icon: Settings,
     color: '#94a3b8',
@@ -159,10 +175,33 @@ export interface RealGraphNodeData {
   [key: string]: unknown;
 }
 
+/** Zoom bucket: re-renders a node only when the zoom crosses a step, not on every frame. */
+const zoomBucket = (s: { transform: [number, number, number] }) => Math.round(s.transform[2] * 20) / 20;
+
+/** Split a path label into the name people recognise and the folder it lives in. */
+const splitLabel = (type: string, label: string): { name: string; folder: string } => {
+  if (type !== 'file' && type !== 'folder') return { name: label, folder: '' };
+  const clean = label.replace(/\\/g, '/').replace(/\/$/, '');
+  const i = clean.lastIndexOf('/');
+  if (i === -1) return { name: label, folder: '' };
+  return { name: clean.slice(i + 1) + (type === 'folder' ? '/' : ''), folder: clean.slice(0, i) + '/' };
+};
+
 const RealGraphNodeComponent: React.FC<NodeProps> = memo(({ data, selected }) => {
   const nodeData = data as RealGraphNodeData;
   const cfg = typeConfig[nodeData.type as string] ?? fallbackConfig;
   const Icon = cfg.icon;
+  const zoom = useStore(zoomBucket);
+  const { name, folder } = splitLabel(nodeData.type as string, nodeData.label);
+  // Zoomed out: drop the detail and draw the name large enough to read on screen
+  const compact = zoom < 0.8;
+  // Zoomed out, the name loses its extension and may wrap onto two lines at word
+  // boundaries (camelCase, _, -, .), so the font can be large enough to read.
+  const display = (nodeData.displayName as string | undefined) ?? name;
+  const shortName = (nodeData.type as string) === 'file' && !nodeData.displayName ? name.replace(/\.[a-z0-9]+$/i, '') : display;
+  const nameParts = shortName.split(/(?<=[a-z0-9])(?=[A-Z])|(?<=[._\-/])/);
+  const lineLen = shortName.length <= 12 ? shortName.length : Math.ceil(shortName.length / 2) + 2;
+  const compactFont = Math.max(9, Math.min(40, 14 / Math.max(zoom, 0.05), 196 / (Math.max(lineLen, 4) * 0.6)));
 
   const isHighlighted = !!nodeData.highlighted;
   const isDimmed = !!nodeData.dimmed;
@@ -177,6 +216,8 @@ const RealGraphNodeComponent: React.FC<NodeProps> = memo(({ data, selected }) =>
 
   // Determine small-badge content per node type
   const chips: Array<{ val: string | number; color?: string }> = [];
+  const fileCount = meta.file_count as number | undefined;
+  if (fileCount != null) chips.push({ val: `${fileCount.toLocaleString()} file${fileCount === 1 ? '' : 's'}`, color: '#F59E0B' });
   if (lineNumber) chips.push({ val: `L${lineNumber}` });
   if (funcCount != null && funcCount > 0) chips.push({ val: `${funcCount} fn` });
   if (classCount != null && classCount > 0) chips.push({ val: `${classCount} cls` });
@@ -199,6 +240,47 @@ const RealGraphNodeComponent: React.FC<NodeProps> = memo(({ data, selected }) =>
       ? `0 0 16px ${cfg.glow}, 0 4px 16px rgba(0,0,0,0.4)`
       : `0 4px 16px rgba(0,0,0,0.3)`;
 
+  if (compact) {
+    return (
+      <div
+        title={nodeData.label}
+        style={{
+          position: 'relative',
+          background: cfg.bg,
+          border: `${Math.max(1, 1.5 / zoom)}px solid ${borderColor}`,
+          borderRadius: '12px',
+          padding: '8px 12px',
+          width: '220px',
+          minHeight: '72px',
+          display: 'flex',
+          alignItems: 'center',
+          cursor: 'pointer',
+          opacity: isDimmed ? 0.25 : 1,
+          boxShadow,
+        }}
+      >
+        <Handle type="target" position={Position.Left} style={{ opacity: 0, width: 1, height: 1 }} />
+        <div style={{
+          fontSize: `${compactFont}px`,
+          lineHeight: 1.05,
+          fontWeight: 700,
+          color: (nodeData.type as string) === 'folder' ? '#fcd34d' : '#f1f5f9',
+          fontFamily: 'Inter, system-ui, sans-serif',
+          overflow: 'hidden',
+          display: '-webkit-box',
+          WebkitLineClamp: 2,
+          WebkitBoxOrient: 'vertical',
+          overflowWrap: 'anywhere',
+          width: '100%',
+          textAlign: 'center',
+        }}>
+          {nameParts.map((part, i) => <React.Fragment key={i}>{part}<wbr /></React.Fragment>)}
+        </div>
+        <Handle type="source" position={Position.Right} style={{ opacity: 0, width: 1, height: 1 }} />
+      </div>
+    );
+  }
+
   return (
     <div
       style={{
@@ -208,8 +290,7 @@ const RealGraphNodeComponent: React.FC<NodeProps> = memo(({ data, selected }) =>
         boxShadow,
         borderRadius: '12px',
         padding: '9px 13px',
-        minWidth: '155px',
-        maxWidth: '220px',
+        width: '220px',
         backdropFilter: 'blur(14px)',
         transition: 'box-shadow 0.25s ease, border-color 0.25s ease, opacity 0.25s ease',
         cursor: 'pointer',
@@ -264,12 +345,20 @@ const RealGraphNodeComponent: React.FC<NodeProps> = memo(({ data, selected }) =>
               whiteSpace: 'nowrap',
               overflow: 'hidden',
               textOverflow: 'ellipsis',
-              maxWidth: '130px',
+              maxWidth: '160px',
             }}
             title={nodeData.label}
           >
-            {nodeData.label}
+            {name}
           </div>
+          {folder && (
+            <div style={{
+              fontSize: '9px', color: 'rgba(148,163,184,0.75)', fontFamily: 'JetBrains Mono, monospace',
+              whiteSpace: 'nowrap', overflow: 'hidden', maxWidth: '160px',
+            }} title={folder}>
+              {folder.length > 26 ? '…' + folder.slice(-25) : folder}
+            </div>
+          )}
           <div style={{
             fontSize: '9px',
             color: cfg.color,

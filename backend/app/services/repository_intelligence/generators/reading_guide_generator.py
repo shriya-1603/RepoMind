@@ -1,6 +1,7 @@
 import logging
 from typing import Dict, Any, List, Set
 from app.services.repository_intelligence.generators.base_generator import BaseGenerator
+from app.services.repository_intelligence.generators._facts_text import describe_file
 
 logger = logging.getLogger(__name__)
 
@@ -21,24 +22,13 @@ class ReadingGuideGenerator(BaseGenerator):
         seen_paths: Set[str] = set()
         order = 1
 
+        ep_desc = {(ep.get("path_abs") or ep.get("path") or ""): ep.get("description", "") for ep in entry_points}
+        entry_chains = facts.get("entry_chains") or {}
+
         def get_role_description(name: str, path: str, is_primary: bool) -> str:
-            name_lower = name.lower()
-            fan_in = fan_in_map.get(path, 0)
-            
-            if any(kw in name_lower for kw in ("app", "main", "cli", "run", "entry")):
-                if is_primary:
-                    return "Start here. This file assembles the application's runtime, wires together the execution paths, and initializes dependencies. Understanding this file explains how every major subsystem interacts."
-                return "Alternative entry point or service runner. Bootstraps a separate runtime configuration or secondary workflow pathway within the application framework."
-            if any(kw in name_lower for kw in ("config", "settings", "args", "setup")):
-                return "Defines configuration boundaries. Wires parameters, environment constants, and system thresholds used globally by downstream services."
-            if any(kw in name_lower for kw in ("route", "api", "controller", "server", "endpoint")):
-                return "Manages interface ingestion. Maps client requests, executes security middleware, and coordinates the API response schema lifecycle."
-            if any(kw in name_lower for kw in ("wrapper", "orchestrator", "pipeline", "manager")):
-                return "Orchestrates execution flows. Coordinates component operations, pipelines data streams, and translates domain events to downstream services."
-            if any(kw in name_lower for kw in ("utils", "helper", "common", "lib", "tools")) or fan_in > 8:
-                return "Provides shared math, conversion, or file I/O operations. Extensively referenced by functional components."
-            
-            return "Provides the core functional implementation for this component. Read this to understand the operational algorithms, state modifications, or processing logic that executes the business requirements of the system."
+            chain = call_chains.get(path) or next((c for k, c in entry_chains.items() if k.startswith(path + "::")), None)
+            text = describe_file(path, facts, ep_desc.get(path, ""), chain)
+            return ("Start here. " + text) if is_primary else text
 
         # 1. Main entry points
         for ep in entry_points:

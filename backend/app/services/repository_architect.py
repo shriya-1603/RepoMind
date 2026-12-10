@@ -11,6 +11,7 @@ Confidence is only computed for:
   - workflowConfidence (count of graph signals available)
 """
 
+import json
 import logging
 from typing import Any, Dict, List, Optional, Set, Tuple
 from collections import defaultdict
@@ -203,6 +204,9 @@ def make_path_relative(p: str, path_map: Dict[str, str]) -> str:
     return p_norm
 
 
+QUERY_TIMEOUT_S = 20.0  # per summary query; a runaway query must not hang the dashboard
+
+
 class RepositoryArchitectService:
     """
     Analyzes Neo4j graph to generate a RepositoryIntelligence briefing.
@@ -225,17 +229,22 @@ class RepositoryArchitectService:
             )
             overview = self._get_overview(analysis_id)
             if not overview or overview.get("files", 0) == 0:
-                return None
+                return self._empty_summary(analysis_id)
 
             modules = self._get_major_modules(analysis_id)
             hotspots = self._get_hotspots(analysis_id)
             risk_areas = self._get_risk_areas(analysis_id)
             onboarding_path = self._generate_onboarding_path(analysis_id, modules, hotspots)
             risk_score = self._calculate_risk_score(overview, modules, hotspots, risk_areas)
-            ai_summary = self._generate_ai_summary(overview, modules, hotspots, risk_areas, risk_score)
             repository_intelligence = self._generate_repository_intelligence(
                 analysis_id, overview, modules, hotspots, risk_areas, risk_score
             )
+            # One consistent number: risk is the inverse of the health score, so
+            # the dashboard can no longer show "high risk" next to "96% healthy".
+            health = (repository_intelligence or {}).get("healthScore")
+            if isinstance(health, (int, float)):
+                risk_score = int(round(100 - health))
+            ai_summary = self._generate_ai_summary(overview, modules, hotspots, risk_areas, risk_score)
 
             return {
                 "source": "neo4j",
@@ -253,6 +262,7 @@ class RepositoryArchitectService:
                 "overallRiskScore": risk_score,
                 "aiSummary": ai_summary,
                 "repositoryIntelligence": repository_intelligence,
+                "coverage": self._get_coverage(analysis_id),
             }
         except Exception as exc:
             logger.error("Repository analysis failed: %s", exc, exc_info=True)
@@ -307,6 +317,7 @@ class RepositoryArchitectService:
     def _get_all_files(self, analysis_id: str) -> List[Dict[str, Any]]:
         query = """
         MATCH (f:File {analysis_id: $analysis_id})
+        WHERE f.exists_in_current_snapshot = true AND coalesce(f.category, 'source') = 'source'
         RETURN f.rel_path AS rel_path, f.path AS path,
                f.functions_count AS functions_count,
                f.classes_count AS classes_count,
@@ -359,8 +370,78 @@ class RepositoryArchitectService:
                     detected[matched_key]["evidence"].append(fp)
         return list(detected.values())
 
+    def _declared_entry_points(self, analysis_id, all_files, all_functions) -> List[Dict[str, Any]]:
+        """Entry points the project declares or the code defines: CLI scripts and
+        main modules in manifests, then `main` functions in source files."""
+        source_paths = {(f.get("rel_path") or f.get("path") or "").replace("\\", "/") for f in all_files}
+        rows = self._safe_query("MATCH (r:Repository {analysis_id: $analysis_id}) RETURN r.manifest_json AS m LIMIT 1",
+                                {"analysis_id": analysis_id})
+        try:
+            manifests = json.loads((rows[0].get("m") if rows else None) or "{}")
+        except Exception:
+            manifests = {}
+        eps: List[Dict[str, Any]] = []
+
+        def add(path, function, desc, kind="main"):
+            if path in source_paths and not any(e["path"] == path and e.get("function") == function for e in eps):
+                eps.append({"type": kind, "name": path.split("/")[-1], "path": path, "function": function, "description": desc})
+
+        def js_candidates(base_dir, target):
+            import posixpath
+            t = posixpath.normpath(posixpath.join(base_dir, target.lstrip("./"))) if target else ""
+            stems = [t, t.rsplit(".", 1)[0]] if t else []
+            for stem in stems:
+                for ext in ("", ".ts", ".tsx", ".mts", ".js", ".mjs", ".cjs"):
+                    if stem + ext in source_paths:
+                        return stem + ext
+            return None
+
+        for mpath, text in sorted(manifests.items(), key=lambda kv: kv[0].count("/")):
+            mdir = mpath.rsplit("/", 1)[0] if "/" in mpath else ""
+            name = mpath.rsplit("/", 1)[-1]
+            if name == "package.json":
+                try:
+                    pkg = json.loads(text)
+                except Exception:
+                    continue
+                bins = pkg.get("bin")
+                targets = list(bins.values()) if isinstance(bins, dict) else ([bins] if isinstance(bins, str) else [])
+                for tgt in targets:
+                    hit = js_candidates(mdir, tgt)
+                    if hit:
+                        add(hit, None, f"CLI command declared in {mpath} (\"bin\").", "cli")
+                if isinstance(pkg.get("main"), str):
+                    hit = js_candidates(mdir, pkg["main"])
+                    if hit:
+                        add(hit, None, f"Package entry declared in {mpath} (\"main\").", "main")
+            elif name == "pyproject.toml":
+                import re as _re
+                block = _re.search(r'^\[project\.scripts\](.*?)(^\[|\Z)', text, _re.M | _re.S)
+                scripts = _re.findall(r'^\s*([\w.-]+)\s*=\s*"([\w.]+):(\w+)"', block.group(1), _re.M) if block else []
+                for script, mod, func in scripts:
+                    mod_path = mod.replace(".", "/")
+                    for cand in (f"{mod_path}.py", f"{mod_path}/__init__.py", f"src/{mod_path}.py", f"src/{mod_path}/__init__.py"):
+                        if cand in source_paths:
+                            add(cand, func, f"CLI command `{script}` declared in {mpath}.", "cli")
+                            break
+            elif name == "Cargo.toml":
+                for cand in (f"{mdir}/src/main.rs".lstrip("/"),):
+                    add(cand, "main", f"Binary crate entry ({mpath}).", "main")
+
+        # `main` functions in source files (Go, Rust, C/C++, Java, Kotlin, C#, Python scripts)
+        mains = self._safe_query("""
+        MATCH (ff:File {analysis_id: $analysis_id})-[:FILE_CONTAINS_FUNCTION]->(fn:Function)
+        WHERE fn.name IN ['main', 'Main'] AND coalesce(ff.category, 'source') = 'source'
+          AND ff.exists_in_current_snapshot = true
+        RETURN ff.rel_path AS path, fn.name AS name ORDER BY size(ff.rel_path) LIMIT 8
+        """, {"analysis_id": analysis_id})
+        for row in mains:
+            add((row.get("path") or "").replace("\\", "/"), row.get("name"), "Defines a main function.", "main")
+        return eps
+
     def _detect_entry_points(self, analysis_id, all_files, all_functions) -> List[Dict[str, Any]]:
-        entry_points = []
+        entry_points = list(self._declared_entry_points(analysis_id, all_files, all_functions))
+        seen_paths: Set[str] = {e["path"] for e in entry_points}
         main_patterns = [
             ("main.py",     "main",      "Application entry point — execution begins here."),
             ("app.py",      "main",      "Application setup — initializes frameworks and configuration."),
@@ -375,7 +456,6 @@ class RepositoryArchitectService:
             ("tasks.py",    "worker",    "Task definitions — async or scheduled background jobs."),
             ("scheduler.py","scheduler", "Job scheduler — triggers periodic tasks."),
         ]
-        seen_paths: Set[str] = set()
         for f in all_files:
             rel = (f.get("rel_path") or "").replace("\\", "/")
             base = rel.split("/")[-1].lower()
@@ -447,13 +527,13 @@ class RepositoryArchitectService:
 
     def _get_overview(self, analysis_id: str) -> Optional[Dict[str, int]]:
         query = """
-        MATCH (n {analysis_id: $analysis_id})
+        MATCH (f:File {analysis_id: $analysis_id})
+        WHERE f.exists_in_current_snapshot = true AND coalesce(f.category, 'source') = 'source'
         RETURN
-            COUNT(DISTINCT n) AS total_nodes,
-            SUM(CASE WHEN 'File' IN labels(n) THEN 1 ELSE 0 END) AS files,
-            SUM(CASE WHEN 'Class' IN labels(n) THEN 1 ELSE 0 END) AS classes,
-            SUM(CASE WHEN 'Function' IN labels(n) THEN 1 ELSE 0 END) AS functions,
-            SUM(CASE WHEN 'Import' IN labels(n) THEN 1 ELSE 0 END) AS imports
+            COUNT(f) AS files,
+            SUM(coalesce(f.classes_count, 0)) AS classes,
+            SUM(coalesce(f.functions_count, 0)) AS functions,
+            SUM(coalesce(f.imports_count, 0)) AS imports
         """
         results = self._client.run_query(query, {"analysis_id": analysis_id})
         if not results:
@@ -461,6 +541,77 @@ class RepositoryArchitectService:
         row = results[0]
         return {"files": row.get("files", 0), "classes": row.get("classes", 0),
                 "functions": row.get("functions", 0), "imports": row.get("imports", 0)}
+
+    def _empty_summary(self, analysis_id: str) -> Optional[Dict[str, Any]]:
+        """A valid, explicit summary for an analysis with no source files we can parse
+        (instead of failing with 'Could not build a summary')."""
+        rows = self._safe_query(
+            "MATCH (r:Repository {analysis_id: $analysis_id}) RETURN r.unsupported_json AS u LIMIT 1",
+            {"analysis_id": analysis_id},
+        )
+        if not rows:
+            return None
+        try:
+            unsupported = json.loads(rows[0].get("u") or "{}")
+        except Exception:
+            unsupported = {}
+        found = ", ".join(f"{n} {ext} file{'s' if n != 1 else ''}" for ext, n in
+                          sorted(unsupported.items(), key=lambda kv: -kv[1])[:5])
+        message = (
+            "No source files in a supported language were found"
+            + (f" (found {found}, which RepoMind cannot parse yet)." if found else ".")
+            + " Supported: Python, JavaScript, TypeScript, Java, Go, Rust, C#, Ruby, PHP, Kotlin, C and C++."
+        )
+        return {
+            "source": "neo4j",
+            "totalFiles": 0, "totalClasses": 0, "totalFunctions": 0, "totalImports": 0,
+            "majorModules": [], "highlyCoupled": [],
+            "mostDependedOnFiles": [], "mostDependedOnFunctions": [], "mostDependedOnClasses": [],
+            "onboardingPath": [], "riskAreas": [], "overallRiskScore": 0,
+            "aiSummary": message,
+            "repositoryIntelligence": None,
+            "coverage": self._get_coverage(analysis_id),
+        }
+
+    def _get_coverage(self, analysis_id: str) -> Optional[Dict[str, Any]]:
+        """How many source files were found vs analyzed (stored at analysis time).
+        Returns None for analyses made before coverage was recorded."""
+        rows = self._safe_query("""
+        MATCH (r:Repository {analysis_id: $analysis_id})
+        RETURN r.source_files_found AS found, r.files_analyzed AS analyzed,
+               r.excluded_tests_docs AS excluded, r.skipped_over_limit AS over_limit,
+               r.file_limit AS file_limit, r.include_tests_and_docs AS include_tests,
+               r.total_files_found AS total_found, r.source_files_analyzed AS source_analyzed,
+               r.test_files_analyzed AS test_analyzed, r.docs_files_analyzed AS docs_analyzed,
+               r.failed_files AS failed, r.unsupported_json AS unsupported
+        LIMIT 1
+        """, {"analysis_id": analysis_id})
+        if not rows or rows[0].get("found") is None:
+            return None
+        r = rows[0]
+        return {
+            "totalFilesFound": r.get("total_found") or r.get("found") or 0,
+            "sourceFilesFound": r.get("found") or 0,
+            "filesAnalyzed": r.get("analyzed") or 0,
+            "sourceFilesAnalyzed": r.get("source_analyzed") if r.get("source_analyzed") is not None else (r.get("analyzed") or 0),
+            "testFilesAnalyzed": r.get("test_analyzed") or 0,
+            "docsFilesAnalyzed": r.get("docs_analyzed") or 0,
+            "failedFiles": r.get("failed") or 0,
+            "unsupportedCodeFiles": json.loads(r.get("unsupported") or "{}"),
+            "excludedTestsAndDocs": r.get("excluded") or 0,
+            "skippedOverLimit": r.get("over_limit") or 0,
+            "fileLimit": r.get("file_limit") or 0,
+            "includeTestsAndDocs": bool(r.get("include_tests")),
+        }
+
+    def _safe_query(self, query: str, params: Dict[str, Any], timeout: float = QUERY_TIMEOUT_S) -> List[Dict[str, Any]]:
+        """Run an optional summary query; on timeout or error, log it and return no rows
+        so one slow insight does not take down the whole dashboard."""
+        try:
+            return self._client.run_query(query, params, timeout=timeout)
+        except Exception as exc:
+            logger.warning("Summary query skipped (%s): %s", type(exc).__name__, str(exc)[:200])
+            return []
 
     def _get_graph_summary(self, analysis_id: str) -> Dict[str, int]:
         query = """
@@ -477,7 +628,7 @@ class RepositoryArchitectService:
     def _get_major_modules(self, analysis_id: str) -> List[Dict[str, Any]]:
         query = """
         MATCH (f:File {analysis_id: $analysis_id})
-        WHERE f.rel_path IS NOT NULL
+        WHERE f.rel_path IS NOT NULL AND f.exists_in_current_snapshot = true AND coalesce(f.category, 'source') = 'source'
         WITH
             CASE
                 WHEN f.rel_path CONTAINS '/' THEN split(f.rel_path, '/')[0]
@@ -495,7 +646,8 @@ class RepositoryArchitectService:
         results = self._client.run_query(query, {"analysis_id": analysis_id})
         modules = []
         for row in results:
-            module_name = row.get("module_name", "unknown")
+            raw_name = row.get("module_name", "unknown")
+            module_name = raw_name.split("\t")[-1].strip() if "\t" in raw_name else raw_name.strip()
             modules.append({
                 "name": module_name,
                 "path": module_name if module_name != "root" else ".",
@@ -503,17 +655,29 @@ class RepositoryArchitectService:
                 "functionCount": row.get("func_count", 0),
                 "classCount": row.get("class_count", 0),
                 "importCount": row.get("import_count", 0),
-                "description": self._describe_module(module_name),
+                "description": (
+                    f"{row.get('file_count', 0)} source files, {row.get('func_count', 0)} functions, "
+                    f"{row.get('class_count', 0)} classes"
+                ),
             })
         return modules
 
     def _get_hotspots(self, analysis_id: str) -> Dict[str, List[Dict[str, Any]]]:
         hotspots: Dict[str, List[Dict[str, Any]]] = {"files": [], "functions": [], "classes": []}
 
-        file_results = self._client.run_query("""
+        file_results = self._safe_query("""
         MATCH (f:File {analysis_id: $analysis_id})
-        MATCH (n {analysis_id: $analysis_id})-[*1..2]->(f)
-        RETURN f.rel_path AS name, f.path AS path, COUNT(DISTINCT n) AS incoming_degree,
+        WHERE coalesce(f.category, 'source') = 'source'
+        OPTIONAL MATCH (importer:File)-[:FILE_IMPORTS_FILE]->(f)
+        WHERE coalesce(importer.category, 'source') = 'source'
+        WITH f, COLLECT(DISTINCT importer) AS importers
+        OPTIONAL MATCH (callerFile:File)-[:FILE_CONTAINS_FUNCTION]->(:Function)-[:FUNCTION_CALLS_FUNCTION]->(:Function)<-[:FILE_CONTAINS_FUNCTION]-(f)
+        WHERE callerFile <> f AND coalesce(callerFile.category, 'source') = 'source'
+        WITH f, importers, COLLECT(DISTINCT callerFile) AS callers
+        WITH f, importers + callers AS dependents
+        UNWIND (CASE WHEN size(dependents) = 0 THEN [null] ELSE dependents END) AS d
+        WITH f, COUNT(DISTINCT d) AS incoming_degree WHERE incoming_degree > 0
+        RETURN f.rel_path AS name, f.path AS path, incoming_degree,
                COALESCE(f.functions_count, 0) + COALESCE(f.classes_count, 0) AS complexity
         ORDER BY incoming_degree DESC LIMIT 5
         """, {"analysis_id": analysis_id})
@@ -526,10 +690,11 @@ class RepositoryArchitectService:
                 "criticality": min(1.0, row.get("incoming_degree", 0) / max_deg),
             })
 
-        func_results = self._client.run_query("""
-        MATCH (fn:Function {analysis_id: $analysis_id})
-        MATCH (n {analysis_id: $analysis_id})-[*1..2]->(fn)
-        RETURN fn.name AS name, fn.file_path AS path, COUNT(DISTINCT n) AS incoming_degree
+        func_results = self._safe_query("""
+        MATCH (cf:File)-[:FILE_CONTAINS_FUNCTION]->(caller:Function)-[:FUNCTION_CALLS_FUNCTION]->(fn:Function {analysis_id: $analysis_id})<-[:FILE_CONTAINS_FUNCTION]-(ff:File)
+        WHERE caller <> fn
+          AND coalesce(cf.category, 'source') = 'source' AND coalesce(ff.category, 'source') = 'source'
+        RETURN fn.name AS name, fn.file_path AS path, COUNT(DISTINCT caller) AS incoming_degree
         ORDER BY incoming_degree DESC LIMIT 5
         """, {"analysis_id": analysis_id})
         for row in func_results:
@@ -540,10 +705,14 @@ class RepositoryArchitectService:
                 "complexity": 0, "criticality": min(1.0, row.get("incoming_degree", 0) / max_deg),
             })
 
-        class_results = self._client.run_query("""
-        MATCH (c:Class {analysis_id: $analysis_id})
-        MATCH (n {analysis_id: $analysis_id})-[*1..2]->(c)
-        RETURN c.name AS name, c.file_path AS path, COUNT(DISTINCT n) AS incoming_degree,
+        class_results = self._safe_query("""
+        MATCH (cfile:File)-[:FILE_CONTAINS_CLASS]->(c:Class {analysis_id: $analysis_id})
+        WHERE coalesce(cfile.category, 'source') = 'source'
+        OPTIONAL MATCH (sub:Class)-[:CLASS_INHERITS_CLASS]->(c)
+        OPTIONAL MATCH (c)-[:CLASS_CONTAINS_FUNCTION]->(m:Function)<-[:FUNCTION_CALLS_FUNCTION]-(caller:Function)
+        WITH c, COUNT(DISTINCT sub) + COUNT(DISTINCT caller) AS incoming_degree
+        WHERE incoming_degree > 0
+        RETURN c.name AS name, c.file_path AS path, incoming_degree,
                SIZE(COALESCE(c.methods, [])) AS method_count
         ORDER BY incoming_degree DESC LIMIT 5
         """, {"analysis_id": analysis_id})
@@ -560,10 +729,11 @@ class RepositoryArchitectService:
     def _get_risk_areas(self, analysis_id: str) -> List[Dict[str, Any]]:
         risks: List[Dict[str, Any]] = []
 
-        excess = self._client.run_query("""
-        MATCH (f:File {analysis_id: $analysis_id})
-        MATCH (n {analysis_id: $analysis_id})-[*1..2]->(f)
-        WITH f, COUNT(DISTINCT n) AS incoming_degree WHERE incoming_degree > 8
+        excess = self._safe_query("""
+        MATCH (importer:File)-[:FILE_IMPORTS_FILE]->(f:File {analysis_id: $analysis_id})
+        WHERE importer <> f
+          AND coalesce(importer.category, 'source') = 'source' AND coalesce(f.category, 'source') = 'source'
+        WITH f, COUNT(DISTINCT importer) AS incoming_degree WHERE incoming_degree > 8
         RETURN f.rel_path AS node, incoming_degree ORDER BY incoming_degree DESC LIMIT 5
         """, {"analysis_id": analysis_id})
         if excess:
@@ -574,7 +744,7 @@ class RepositoryArchitectService:
                           "description": f"These files are heavily depended on ({max_deps} max incoming), creating potential bottlenecks.",
                           "recommendation": "Consider refactoring into smaller, more focused modules."})
 
-        inheritance = self._client.run_query("""
+        inheritance = self._safe_query("""
         MATCH chain=(c:Class {analysis_id: $analysis_id})-[:CLASS_INHERITS_CLASS*3..]->(base:Class)
         WITH c, LENGTH(chain) as depth RETURN c.name AS node, depth ORDER BY depth DESC LIMIT 3
         """, {"analysis_id": analysis_id})
@@ -586,13 +756,14 @@ class RepositoryArchitectService:
                           "description": f"Deep inheritance chains (depth: {max_depth}) reduce code clarity.",
                           "recommendation": "Prefer composition over deep inheritance."})
 
-        circular = self._client.run_query("""
-        MATCH p=(a {analysis_id: $analysis_id})-[*2..3]-(b {analysis_id: $analysis_id})
-        WHERE id(a) = id(b) WITH DISTINCT a, LENGTH(p) AS cycle_length
-        RETURN a.id AS node, cycle_length LIMIT 5
+        circular = self._safe_query("""
+        MATCH p=(a:File {analysis_id: $analysis_id})-[:FILE_IMPORTS_FILE*2..4]->(a)
+        WHERE all(n IN nodes(p) WHERE coalesce(n.category, 'source') = 'source')
+        WITH a, LENGTH(p) AS cycle_length, [n IN nodes(p) | n.rel_path] AS cycle
+        RETURN a.rel_path AS node, cycle_length, cycle LIMIT 5
         """, {"analysis_id": analysis_id})
         if circular:
-            nodes = [row.get("node", "") for row in circular]
+            nodes = list(dict.fromkeys(row.get("node", "") for row in circular))
             risks.append({"type": "circular_dependency", "severity": "critical", "nodes": nodes,
                           "description": "Circular dependencies detected, which can cause initialization issues.",
                           "recommendation": "Refactor to break cycles by introducing intermediary layers."})
@@ -600,28 +771,45 @@ class RepositoryArchitectService:
 
     def _generate_onboarding_path(self, analysis_id, modules, hotspots) -> List[Dict[str, Any]]:
         path: List[Dict[str, Any]] = []
+        step = 0
         if modules:
-            path.append({"step": 1, "title": "Understand the Architecture",
-                         "description": f"This repository has {len(modules)} main modules. Start with the structure overview.",
-                         "keyFiles": [m["path"] for m in modules[:3]], "rationale": "Understanding modular structure helps orient new developers."})
+            step += 1
+            biggest = ", ".join(f"{m['path']} ({m['fileCount']} files)" for m in modules[:3])
+            path.append({"step": step, "title": "Main folders",
+                         "description": f"{len(modules)} top-level folder{'s' if len(modules) != 1 else ''} hold the source code. Largest: {biggest}.",
+                         "keyFiles": [m["path"] for m in modules[:3]],
+                         "rationale": "Measured by source-file count per folder."})
         if hotspots["files"]:
-            path.append({"step": 2, "title": "Core Files & Entry Points",
-                         "description": "These files are central and depended on by many others.",
-                         "keyFiles": [h["path"] or h["name"] for h in hotspots["files"][:3]],
-                         "rationale": "Central files form the backbone of the system."})
+            step += 1
+            top = hotspots["files"][:3]
+            path.append({"step": step, "title": "Most depended-on files",
+                         "description": "; ".join(f"{(h['path'] or h['name']).split('/')[-1]} is used by {h['dependencyCount']} files" for h in top) + ".",
+                         "keyFiles": [h["path"] or h["name"] for h in top],
+                         "rationale": "Counted from import and call links."})
         if hotspots["functions"]:
-            path.append({"step": 3, "title": "Critical Functions & APIs",
-                         "description": f"These {len(hotspots['functions'][:3])} functions are heavily used across the codebase.",
-                         "keyFiles": [h["name"] for h in hotspots["functions"][:3]],
-                         "rationale": "Knowing critical functions helps avoid duplicating work."})
-        path.append({"step": 4, "title": "Integration & Testing",
-                     "description": "Practice integrating with and testing the system.",
-                     "keyFiles": ["tests/", "integration/"], "rationale": "Hands-on practice solidifies understanding."})
+            step += 1
+            top = hotspots["functions"][:3]
+            path.append({"step": step, "title": "Most called functions",
+                         "description": "; ".join(f"{h['name']}() has {h['dependencyCount']} callers" for h in top) + ".",
+                         "keyFiles": [h["name"] for h in top],
+                         "rationale": "Counted from call links (a lower bound)."})
+        tests = self._safe_query("""
+        MATCH (f:File {analysis_id: $analysis_id}) WHERE f.category = 'test'
+        WITH CASE WHEN f.rel_path CONTAINS '/' THEN split(f.rel_path, '/')[0] ELSE '.' END AS d, count(*) AS n
+        RETURN d, n ORDER BY n DESC LIMIT 3
+        """, {"analysis_id": analysis_id})
+        if tests:
+            step += 1
+            path.append({"step": step, "title": "Tests",
+                         "description": f"{sum(t['n'] for t in tests)} test files, mostly in " + ", ".join(f"{t['d']}/ ({t['n']})" for t in tests) + ".",
+                         "keyFiles": [f"{t['d']}/" for t in tests],
+                         "rationale": "Files classified as tests by folder and file name."})
         return path
 
     def _get_highly_coupled_files(self, analysis_id: str, modules) -> List[str]:
         results = self._client.run_query("""
-        MATCH (f:File {analysis_id: $analysis_id}) WHERE f.rel_path IS NOT NULL
+        MATCH (f:File {analysis_id: $analysis_id})
+        WHERE f.rel_path IS NOT NULL AND f.exists_in_current_snapshot = true AND coalesce(f.category, 'source') = 'source'
         WITH f, COALESCE(f.imports_count, 0) + COALESCE(f.exports_count, 0) as coupling_score
         WHERE coupling_score > 5 RETURN f.rel_path AS file ORDER BY coupling_score DESC LIMIT 5
         """, {"analysis_id": analysis_id})
@@ -642,10 +830,20 @@ class RepositoryArchitectService:
     def _generate_ai_summary(self, overview, modules, hotspots, risk_areas, risk_score) -> str:
         parts = []
         if modules:
-            parts.append(f"The codebase is organized into **{len(modules)} main modules**, with `{modules[0]['name']}` as the largest.")
+            n = len(modules)
+            parts.append(
+                f"The codebase is organized into **{n} main module{'s' if n != 1 else ''}**"
+                + (f", with `{modules[0]['name']}` as the largest." if n > 1 else f": `{modules[0]['name']}`.")
+            )
         if hotspots["files"]:
-            core = hotspots["files"][0]["name"].split("/")[-1]
-            parts.append(f"**{core}** is the most central module — depended on by the majority of the codebase.")
+            top = hotspots["files"][0]
+            core = top["name"].split("/")[-1]
+            n = top.get("dependencyCount", 0)
+            share = n / max(1, overview.get("files", 1))
+            parts.append(
+                f"**{core}** is the most depended-on file: {n} of {overview.get('files', 0)} source files "
+                f"({share:.0%}) import it or call into it."
+            )
         level = "critical" if risk_score >= 80 else "high" if risk_score >= 60 else "moderate" if risk_score >= 40 else "low"
         parts.append(f"Overall architectural risk: **{level}** ({risk_score}/100).")
         return " ".join(parts)

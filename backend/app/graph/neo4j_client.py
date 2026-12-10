@@ -2,9 +2,13 @@
 
 import logging
 import os
+import threading
+import time
 from typing import Any, Dict, List, Optional
 
-from neo4j import GraphDatabase, Driver, exceptions as neo4j_exc
+from neo4j import GraphDatabase, Driver, Query, exceptions as neo4j_exc
+
+from app.core.config import settings
 
 logger = logging.getLogger(__name__)
 
@@ -19,22 +23,53 @@ class Neo4jClient:
         NEO4J_PASSWORD  – database password (default: password)
     """
 
-    def __init__(self) -> None:
-        uri = os.getenv("NEO4J_URI", "bolt://localhost:7687")
-        username = os.getenv("NEO4J_USERNAME", "neo4j")
-        password = os.getenv("NEO4J_PASSWORD", "password")
+    # One driver (and its connection pool) is shared by every Neo4jClient in
+    # the process. Creating a driver per request costs a TCP + auth handshake
+    # and churns connections under load; the driver is thread-safe and meant
+    # to be long-lived.
+    _shared_driver: Optional[Driver] = None
+    _driver_lock = threading.Lock()
+    _healthy_until: float = 0.0
 
-        try:
-            self._driver: Driver = GraphDatabase.driver(
-                uri, auth=(username, password)
-            )
-            logger.info("Neo4j driver created for URI: %s", uri)
-        except neo4j_exc.ConfigurationError as exc:
-            logger.error("Invalid Neo4j configuration: %s", exc)
-            raise
-        except Exception as exc:
-            logger.error("Failed to create Neo4j driver: %s", exc)
-            raise
+    def __init__(self) -> None:
+        self._driver: Driver = self._get_shared_driver()
+
+    @classmethod
+    def _get_shared_driver(cls) -> Driver:
+        if cls._shared_driver is not None:
+            return cls._shared_driver
+        with cls._driver_lock:
+            if cls._shared_driver is None:
+                uri = os.getenv("NEO4J_URI", "bolt://localhost:7687")
+                username = os.getenv("NEO4J_USERNAME", "neo4j")
+                password = os.getenv("NEO4J_PASSWORD", "password")
+                try:
+                    cls._shared_driver = GraphDatabase.driver(
+                        uri,
+                        auth=(username, password),
+                        max_connection_pool_size=settings.neo4j_max_pool_size,
+                    )
+                    logger.info("Neo4j driver created for URI: %s", uri)
+                except neo4j_exc.ConfigurationError as exc:
+                    logger.error("Invalid Neo4j configuration: %s", exc)
+                    raise
+                except Exception as exc:
+                    logger.error("Failed to create Neo4j driver: %s", exc)
+                    raise
+            return cls._shared_driver
+
+    @classmethod
+    def shutdown(cls) -> None:
+        """Close the shared driver. Call once, when the process exits."""
+        with cls._driver_lock:
+            if cls._shared_driver is not None:
+                try:
+                    cls._shared_driver.close()
+                    logger.info("Neo4j driver closed.")
+                except Exception as exc:
+                    logger.warning("Error while closing Neo4j driver: %s", exc)
+                cls._shared_driver = None
+                cls._healthy_until = 0.0
 
     # ------------------------------------------------------------------
     # Public helpers
@@ -44,30 +79,33 @@ class Neo4jClient:
         """
         Verify that the database is reachable.
 
+        A success is trusted for ``NEO4J_HEALTH_TTL_S`` seconds so that normal
+        requests do not pay an extra round trip; a failure is never cached.
+
         Returns:
             True if the server responds, False otherwise.
         """
+        if time.monotonic() < Neo4jClient._healthy_until:
+            return True
         try:
             self._driver.verify_connectivity()
-            logger.info("Neo4j connectivity verified.")
+            Neo4jClient._healthy_until = time.monotonic() + settings.neo4j_health_ttl_s
             return True
         except neo4j_exc.ServiceUnavailable as exc:
             logger.error("Neo4j is unavailable: %s", exc)
-            return False
         except neo4j_exc.AuthError as exc:
             logger.error("Neo4j authentication failed: %s", exc)
-            return False
         except Exception as exc:
             logger.error("Neo4j connection test failed: %s", exc)
-            return False
+        Neo4jClient._healthy_until = 0.0
+        return False
 
     def close(self) -> None:
-        """Close the underlying driver and release all connections."""
-        try:
-            self._driver.close()
-            logger.info("Neo4j driver closed.")
-        except Exception as exc:
-            logger.warning("Error while closing Neo4j driver: %s", exc)
+        """
+        Release this client. The driver is shared by the whole process, so
+        this does not close it; ``Neo4jClient.shutdown()`` does, at exit.
+        """
+        return None
 
     # ------------------------------------------------------------------
     # Query execution helpers
@@ -78,9 +116,13 @@ class Neo4jClient:
         query: str,
         parameters: Optional[Dict[str, Any]] = None,
         database: Optional[str] = None,
+        timeout: Optional[float] = None,
     ) -> List[Dict[str, Any]]:
         """
         Execute a Cypher query and return the results as a list of dicts.
+
+        ``timeout`` (seconds), when given, makes Neo4j abort the transaction
+        if it runs longer, so one runaway query cannot hang a request.
 
         Args:
             query:      Cypher query string.
@@ -96,7 +138,8 @@ class Neo4jClient:
         params = parameters or {}
         try:
             with self._driver.session(database=database) as session:
-                result = session.run(query, params)
+                q = Query(query, timeout=timeout) if timeout else query
+                result = session.run(q, params)
                 return [record.data() for record in result]
         except (
             neo4j_exc.CypherSyntaxError,
@@ -163,5 +206,5 @@ def close_neo4j_client() -> None:
     """Close and discard the module-level Neo4j client."""
     global _client
     if _client is not None:
-        _client.close()
         _client = None
+    Neo4jClient.shutdown()

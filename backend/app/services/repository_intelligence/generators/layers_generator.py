@@ -13,41 +13,22 @@ class LayersGenerator(BaseGenerator):
         communities = facts.get("communities") or {}
         layers = []
 
-        for cluster_dir, filenames in communities.items():
+        funcs_by_dir: Dict[str, int] = {}
+        for fn in facts.get("functions") or []:
+            d = (fn.get("file_path") or "").rsplit("/", 1)[0] if "/" in (fn.get("file_path") or "") else ""
+            funcs_by_dir[d] = funcs_by_dir.get(d, 0) + 1
+        for cluster_dir, filenames in sorted(communities.items(), key=lambda kv: -len(set(kv[1]))):
             if not filenames:
                 continue
-            unique_files = list(dict.fromkeys(filenames))[:4]
-            dir_lower = cluster_dir.lower()
-
-            if dir_lower == "core":
-                name = "Core / Bootstrap"
-                desc = "Root entry points, orchestration modules, and application bootstrap logic."
-            elif any(kw in dir_lower for kw in ("api", "route", "controller", "endpoint", "server", "http")):
-                name = "API / Interface Layer"
-                desc = "Exposes public ports, API endpoints, routing logic, and request parameter validation."
-            elif any(kw in dir_lower for kw in ("service", "business", "logic", "usecase", "domain")):
-                name = "Business Logic Layer"
-                desc = "Core application business rules, domain operations, and orchestrations."
-            elif any(kw in dir_lower for kw in ("graph", "neo4j", "db", "database", "persist", "store", "repository", "sql")):
-                name = "Persistence & Graph Layer"
-                desc = "Graph topologies, connection pools, query execution, and database schema persistence."
-            else:
-                folder_name = cluster_dir.split("/")[-1].replace("_", " ").replace("-", " ").title()
-                name = f"{folder_name} Layer"
-                if any(x in dir_lower for x in ("modules", "networks", "layers", "nn")):
-                    desc = "Core operational logic and modeling components coordinating calculations and processing blocks."
-                elif any(x in dir_lower for x in ("config", "settings", "params")):
-                    desc = "Configuration declarations, constants, and system thresholds driving parameter defaults."
-                elif any(x in dir_lower for x in ("utils", "helpers", "tools")):
-                    desc = "Shared algorithmic helper operations and low-level utility procedures."
-                else:
-                    desc = f"Domain modules coordinating local processing routines under the '{cluster_dir}' workspace path."
-
+            unique_files = list(dict.fromkeys(filenames))
+            label = cluster_dir if cluster_dir not in ("", "core") else "Repository root"
+            n_fn = funcs_by_dir.get(cluster_dir, 0)
             layers.append({
-                "name": name,
-                "description": desc,
-                "components": unique_files
+                "name": f"{label}/" if label != "Repository root" else label,
+                "description": f"{len(unique_files)} source file{'s' if len(unique_files) != 1 else ''}"
+                               + (f", {n_fn} functions" if n_fn else "") + ".",
+                "components": unique_files[:4],
             })
-
-        layers.sort(key=lambda x: 0 if "Core" in x["name"] else 1 if "API" in x["name"] else 2 if "Business" in x["name"] else 3)
         return layers[:6]
+
+

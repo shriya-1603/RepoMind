@@ -2,7 +2,7 @@ import React, { memo } from 'react';
 import { Handle, Position } from '@xyflow/react';
 import type { NodeProps } from '@xyflow/react';
 import { FileCode, Layers, GitBranch, Type, Zap, Globe, Settings, Layout } from 'lucide-react';
-import type { NodeType } from '../data/mockRepositoryData';
+type NodeType = 'component' | 'hook' | 'util' | 'type' | 'context' | 'api' | 'config' | 'page';
 
 interface CustomNodeData {
   label: string;

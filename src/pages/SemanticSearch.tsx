@@ -2,9 +2,8 @@ import React, { useState, useRef, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   Search, Sparkles, Send, FileCode,
-  Bot, User, Loader2, BookOpen, ExternalLink, GitBranch,
+  Bot, User, Loader2, BookOpen, GitBranch,
 } from 'lucide-react';
-import { mockSearchResults, mockSemanticAnswers } from '../data/mockRepositoryData';
 import { useSemanticSearchReal } from '../hooks/useSemanticSearchReal';
 import { useRepo } from '../contexts/RepoContext';
 import { getSemanticSearchReal } from '../services/repoApi';
@@ -33,60 +32,28 @@ const typeNodeColors: Record<string, string> = {
   type: '#FF4500', context: '#FF8C00', api: '#FFA500', page: '#FFA07A',
 };
 
-const mapMockSearchResult = (result: {
-  file: string;
-  path: string;
-  relevance: number;
-  explanation: string;
-  lineRange: [number, number];
-  type: string;
-}): SemanticSearchResult => ({
-  type: result.type,
-  name: result.file,
-  filePath: result.path,
-  lineNumber: result.lineRange?.[0] ?? null,
-  score: Math.min(1, Math.max(0, result.relevance / 100)),
-  reason: result.explanation,
-});
-
-// ── Relevance Bar ─────────────────────────────────────────────────────────
-const RelevanceBar: React.FC<{ value: number }> = ({ value }) => (
-  <div className="flex items-center gap-2">
-    <div className="flex-1 h-1 bg-white/5 rounded-full overflow-hidden">
-      <motion.div
-        initial={{ width: 0 }}
-        animate={{ width: `${value}%` }}
-        transition={{ duration: 0.6 }}
-        className="h-full rounded-full"
-        style={{
-          background: value >= 90 ? '#DAA520' : value >= 70 ? '#FF6F61' : '#FF4500',
-        }}
-      />
-    </div>
-    <span className="text-[9px] font-mono text-slate-500">{value}% match</span>
-  </div>
-);
-
 // ── Streaming Text Hook ───────────────────────────────────────────────────
-const useStreamText = (text: string, speed = 8, active = true) => {
+const useStreamText = (text: string, speed = 10, active = true) => {
   const [displayedText, setDisplayedText] = useState('');
   const [isStreaming, setIsStreaming] = useState(false);
 
   useEffect(() => {
-    if (!active) {
+    if (!active || !text) {
       setDisplayedText(text);
+      setIsStreaming(false);
       return;
     }
     setDisplayedText('');
     setIsStreaming(true);
-    let idx = 0;
+    let count = 0;
     const interval = setInterval(() => {
-      if (idx < text.length) {
-        setDisplayedText(prev => prev + text.charAt(idx));
-        idx++;
+      count += 2; // Stream 2 chars per tick for smooth natural output
+      if (count <= text.length) {
+        setDisplayedText(text.slice(0, count));
       } else {
-        clearInterval(interval);
+        setDisplayedText(text);
         setIsStreaming(false);
+        clearInterval(interval);
       }
     }, speed);
     return () => {
@@ -105,14 +72,18 @@ const FormattedAnswer: React.FC<{ text: string }> = ({ text }) => {
       {parts.map((part, i) => {
         if (part.startsWith('`') && part.endsWith('`')) {
           return (
-            <code key={i} className="font-mono text-[#FFB347] bg-[#FFB347]/10 px-1.5 py-0.5 rounded text-[11px] border border-[#FFB347]/15">
+            <span
+              key={i}
+              className="font-mono text-[#FFB347] bg-white/[0.06] px-1.5 py-0.5 rounded text-[11px] border border-white/10 font-normal inline-block align-baseline"
+              style={{ color: '#FFB347', backgroundColor: 'rgba(255, 179, 71, 0.1)', textDecoration: 'none' }}
+            >
               {part.slice(1, -1)}
-            </code>
+            </span>
           );
         }
         if (part.startsWith('**') && part.endsWith('**')) {
           return (
-            <strong key={i} className="text-slate-100 font-semibold">
+            <strong key={i} className="text-slate-100 font-semibold" style={{ color: '#F1F5F9' }}>
               {part.slice(2, -2)}
             </strong>
           );
@@ -262,20 +233,9 @@ const SemanticSearch: React.FC = () => {
   );
 
   useEffect(() => {
-    if (analysisId) {
-      if (semanticData && semanticData.source === 'neo4j') {
-        setSearchResults(semanticData.results || []);
-      } else {
-        setSearchResults([]);
-      }
-    } else {
-      if (semanticData?.results) {
-        setSearchResults(semanticData.results);
-      }
-    }
+    setSearchResults(semanticData?.results || []);
   }, [semanticData, analysisId]);
 
-  const semanticSource = analysisId ? (semanticData?.source ?? 'neo4j') : (semanticData?.source ?? 'mock');
   const isLoading = isSearching || isSearchingReal;
 
   const handleSearch = async (q: string) => {
@@ -301,19 +261,26 @@ const SemanticSearch: React.FC = () => {
         const durationMs = Date.now() - startTime;
         trackSearch(analysisId, repoName || 'unknown', durationMs, true);
 
-        if (response.source === 'neo4j') {
+        {
           const results = response.results || [];
           setSearchResults(results);
           if (results.length > 0) {
-            answerContent = `I found **${results.length}** matching results for query "${trimmed}" in this repository. Here are the most relevant files/functions:\n\n` +
-              results.slice(0, 3).map(r => `- \`${r.name}\` (\`${r.filePath}\`): ${r.reason || 'No description available.'}`).join('\n');
-            sourcesList = results.map(r => r.filePath).filter(Boolean);
+            const topFiles = Array.from(new Set(results.map(r => r.filePath).filter(Boolean)));
+            if (response.synthesis) {
+              answerContent = response.synthesis;
+            } else {
+              const topHit = results[0];
+              const lineInfo = topHit.lineStart ? ` (line ${topHit.lineStart})` : '';
+              answerContent = `Found **${results.length}** grounded results across **${topFiles.length}** file(s) in this repository.\n\n` +
+                `**Primary Location**: \`${topHit.filePath}\`${lineInfo}\n` +
+                `*${topHit.reason}*\n\n` +
+                `**Key Entities**:\n` +
+                results.slice(0, 4).map(r => `- **\`${r.name || r.filePath.split('/').pop()}\`** in \`${r.filePath}\`${r.lineStart ? `:${r.lineStart}` : ''} — ${r.reason}`).join('\n');
+            }
+            sourcesList = topFiles;
           } else {
             answerContent = `I searched the codebase for "${trimmed}" but found no matching results. Please try another query.`;
           }
-        } else {
-          setSearchResults([]);
-          answerContent = `Semantic search returned mock/unverified results for active analysisId. Disallowed in stabilization mode.`;
         }
       } catch (err: any) {
         const durationMs = Date.now() - startTime;
@@ -322,14 +289,7 @@ const SemanticSearch: React.FC = () => {
         answerContent = `Failed to perform semantic search on backend: ${err.message || 'Unknown error'}`;
       }
     } else {
-      // Simulate AI response delay for demo
-      await new Promise(r => setTimeout(r, 1600));
-      const durationMs = Date.now() - startTime;
-      trackSearch('', 'demo', durationMs, true);
-      const answer = mockSemanticAnswers[0];
-      answerContent = answer.answer;
-      sourcesList = answer.sources;
-      setSearchResults(mockSearchResults.default.map(mapMockSearchResult));
+      answerContent = 'Import a repository from the **Dashboard** first.';
     }
 
     const responseMsg: Message = {
@@ -498,9 +458,6 @@ const SemanticSearch: React.FC = () => {
             </div>
             <div className="flex items-center gap-2">
               <span className="badge badge-cyan text-[10px] font-semibold">{searchResults.length} results</span>
-              <span className={`badge text-[10px] font-semibold ${semanticSource === 'neo4j' ? 'badge-emerald' : 'badge-slate'}`}>
-                {semanticSource === 'neo4j' ? 'Neo4j' : 'Mock'}
-              </span>
             </div>
           </div>
           {(searchWarning || searchError) && (
@@ -523,77 +480,80 @@ const SemanticSearch: React.FC = () => {
               const color = typeNodeColors[result.type] ?? '#818cf8';
               const isExpanded = expandedResultIdx === i;
               
-              const scoreValue = Math.round(result.score * 100);
-              const circ = 2 * Math.PI * 6;
-              const strokeDash = (scoreValue / 100) * circ;
-              const strokeColor = scoreValue >= 90 ? '#DAA520' : scoreValue >= 70 ? '#FF6F61' : '#FF4500';
+              const relevanceLabel = result.score >= 0.70 ? 'High' : result.score >= 0.40 ? 'Medium' : 'Relevant';
+              const relevanceBadgeClass = result.score >= 0.70 ? 'badge-yellow' : result.score >= 0.40 ? 'badge-cyan' : 'badge-slate';
+              const lineRange = result.lineStart && result.lineEnd && result.lineStart !== result.lineEnd
+                ? `L${result.lineStart}-${result.lineEnd}`
+                : (result.lineNumber ?? result.lineStart ? `L${result.lineNumber ?? result.lineStart}` : 'File');
 
               return (
                 <motion.div
-                  key={i}
+                  key={result.id || i}
                   initial={{ opacity: 0, x: 12 }}
                   animate={{ opacity: 1, x: 0 }}
-                  transition={{ delay: i * 0.07 }}
-                  className="glass rounded-xl p-3.5 border border-white/12 hover:border-white/20 transition-all cursor-pointer group bg-white/[0.01]"
+                  transition={{ delay: i * 0.05 }}
+                  className="glass rounded-xl p-3.5 border border-white/12 hover:border-[#FF6B1A]/40 transition-all group bg-white/[0.01] space-y-2.5"
                 >
-                  {/* File header */}
-                  <div className="flex items-center justify-between mb-2">
-                    <div className="flex items-center gap-2">
-                      <div className="w-1.5 h-1.5 rounded-full animate-pulse" style={{ background: color }} />
-                      <span className="text-[11px] font-mono font-semibold text-slate-300 group-hover:text-white transition-colors truncate max-w-[170px]">
-                        {result.name || result.filePath}
+                  {/* Symbol & Type Header */}
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <div className="w-2 h-2 rounded-full flex-shrink-0" style={{ background: color }} />
+                      <span className="text-xs font-mono font-bold text-slate-200 group-hover:text-[#FFB347] transition-colors truncate">
+                        {result.name || result.filePath.split('/').pop()}
                       </span>
                     </div>
-                    <ExternalLink size={11} className="text-slate-700 group-hover:text-slate-500 transition-colors" />
-                  </div>
-
-                  {/* Upgraded Relevance + Confidence Radial */}
-                  <div className="flex items-center gap-2 mb-3">
-                    <svg viewBox="0 0 16 16" className="w-3.5 h-3.5 -rotate-90 flex-shrink-0">
-                      <circle cx="8" cy="8" r="6" fill="none" stroke="rgba(255,255,255,0.1)" strokeWidth="1.5" />
-                      <motion.circle
-                        cx="8" cy="8" r="6" fill="none"
-                        stroke={strokeColor} strokeWidth="1.5"
-                        strokeDasharray={circ}
-                        initial={{ strokeDashoffset: circ }}
-                        animate={{ strokeDashoffset: circ - strokeDash }}
-                        transition={{ duration: 0.8, delay: i * 0.05 }}
-                        style={{ filter: `drop-shadow(0 0 2px ${strokeColor}40)` }}
-                      />
-                    </svg>
-                    <div className="flex-1">
-                      <RelevanceBar value={scoreValue} />
+                    <div className="flex items-center gap-1.5 flex-shrink-0">
+                      <span className="px-1.5 py-0.5 rounded text-[9px] font-mono uppercase tracking-wider bg-white/5 text-slate-400 border border-white/10 font-semibold">
+                        {result.type}
+                      </span>
+                      <span className={`badge ${relevanceBadgeClass} text-[9px] font-semibold`}>
+                        {relevanceLabel}
+                      </span>
                     </div>
                   </div>
 
-                  {/* Expandable Reason Card */}
-                  <div
-                    onClick={() => setExpandedResultIdx(isExpanded ? null : i)}
-                    className="mt-2.5 glass rounded-lg p-2.5 font-mono text-[9px] text-slate-400 overflow-hidden cursor-pointer hover:border-white/15 transition-colors bg-black/30 border border-white/12 select-none"
-                  >
-                    <motion.pre
-                      initial={false}
-                      animate={{ height: isExpanded ? 'auto' : '64px' }}
-                      className="leading-relaxed whitespace-pre-wrap break-all overflow-hidden"
-                    >
-                      {result.reason}
-                    </motion.pre>
-                    <div className="text-[8px] text-[#FF6F61] font-mono mt-1 text-right uppercase tracking-wider font-semibold">
-                      {isExpanded ? '▲ Click to collapse' : '▼ Click to expand explanation'}
-                    </div>
-                  </div>
-
-                  {/* Lines */}
-                  <div className="flex items-center justify-between mt-2.5 pt-2 border-t border-white/12">
-                    <span className="text-[9px] font-mono text-slate-650 truncate max-w-[140px]">{result.filePath}</span>
-                    <span className="text-[9px] font-mono text-slate-550 flex-shrink-0 font-bold">
-                      {result.lineNumber !== null ? `L${result.lineNumber}` : 'Line ?'}
+                  {/* File & Line Location */}
+                  <div className="flex items-center justify-between text-[10px] font-mono text-slate-400 bg-black/40 px-2 py-1 rounded border border-white/5">
+                    <span className="truncate max-w-[200px] text-slate-300" title={result.filePath}>
+                      {result.filePath}
+                    </span>
+                    <span className="text-[#FFB347] font-bold flex-shrink-0 ml-1">
+                      {lineRange}
                     </span>
                   </div>
 
-                  <p className="mt-2 text-[10px] text-slate-500 leading-relaxed font-light line-clamp-2 italic">
-                    {result.type.toUpperCase()} match with {scoreValue}% confidence.
-                  </p>
+                  {/* Why this matched (Evidence-based explanation) */}
+                  <div className="text-[11px] leading-relaxed text-slate-300 bg-white/[0.02] p-2 rounded-lg border border-white/5">
+                    <span className="text-[9px] uppercase tracking-wider text-[#FF6B1A] font-bold font-mono block mb-0.5">
+                      Why this matched:
+                    </span>
+                    <p className="text-slate-300 font-normal">
+                      {result.reason}
+                    </p>
+                  </div>
+
+                  {/* Code Snippet Preview (Expandable) */}
+                  {result.snippet && (
+                    <div className="pt-1">
+                      <button
+                        type="button"
+                        onClick={() => setExpandedResultIdx(isExpanded ? null : i)}
+                        className="text-[9px] text-slate-400 hover:text-[#FFB347] font-mono flex items-center justify-between w-full uppercase tracking-wider font-semibold py-0.5 transition-colors"
+                      >
+                        <span>{isExpanded ? 'Hide Code Snippet' : 'View Code Snippet'}</span>
+                        <span>{isExpanded ? '▲' : '▼'}</span>
+                      </button>
+                      {isExpanded && (
+                        <motion.pre
+                          initial={{ opacity: 0, height: 0 }}
+                          animate={{ opacity: 1, height: 'auto' }}
+                          className="mt-1.5 p-2 rounded-lg bg-black/70 border border-white/10 text-[10px] font-mono text-slate-300 overflow-x-auto leading-tight max-h-40"
+                        >
+                          {result.snippet}
+                        </motion.pre>
+                      )}
+                    </div>
+                  )}
                 </motion.div>
               );
             })}

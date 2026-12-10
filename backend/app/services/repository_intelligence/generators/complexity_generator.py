@@ -4,47 +4,35 @@ from app.services.repository_intelligence.generators.base_generator import BaseG
 
 logger = logging.getLogger(__name__)
 
+
 class ComplexityGenerator(BaseGenerator):
-    """Generates complexity summaries from network centralization metrics."""
+    """Coupling summary from measured counts only."""
 
     output_key = "complexity"
 
     def generate(self, facts: Dict[str, Any], context: Dict[str, Any] = None) -> Dict[str, Any]:
         stats = facts.get("stats") or {}
         hotspots = facts.get("hotspots") or {}
-        graph_metrics = facts.get("graph_metrics") or {}
+        files = max(1, stats.get("files", 1))
+        imports = stats.get("imports", 0)
+        functions = stats.get("functions", 0)
+        per_file = round(imports / files, 1)
+        level = "High" if per_file >= 10 else "Moderate" if per_file >= 4 else "Low"
 
-        total_files = stats.get("files", 1)
-        total_rels = stats.get("imports", 0)
-        density = round(total_rels / total_files, 2) if total_files > 0 else 0
-        
-        centralization_index = graph_metrics.get("centralization_index", 0)
-        scc_nodes = graph_metrics.get("scc_nodes", [])
-        scc_size = len(scc_nodes)
-
-        parts = [
-            f"The codebase demonstrates a coupling concentration density of {density} references per module, "
-            f"with a maximum graph dependency depth of {min(5, int(density + 1))}. "
-            f"Structural analysis shows a network centralization index of {centralization_index}%, indicating "
-            f"that orchestration dependencies converge tightly on a few key gateway modules rather than being distributed uniformly."
-        ]
-
-        evidence = []
+        parts = [f"Source files average {per_file} import statements and {round(functions / files, 1)} functions each."]
+        evidence = [f"{imports} import statements across {files} source files"]
         if hotspots.get("files"):
             top = hotspots["files"][0]
-            fname = (top.get("path") or top.get("name") or "").split("/")[-1]
-            dep_count = top.get("dependencyCount", 0)
-            evidence.append(f"Hub module: {fname} has {dep_count} incoming connections")
-
-        if scc_size > 0:
-            parts.append(f"A strongly connected cyclic community (SCC) of {scc_size} modules is present, creating bidirectional import loops.")
-            evidence.append(f"Tightly coupled cyclic group contains {scc_size} files")
-
-        risk_score = stats.get("risk_score", 0)
-        risk_level = "High" if risk_score >= 60 else "Moderate" if risk_score >= 35 else "Low"
+            n = top.get("dependencyCount", 0)
+            name = (top.get("path") or top.get("name") or "").split("/")[-1]
+            parts.append(f"The most shared file, {name}, is used by {n} files ({n / files:.0%}).")
+            evidence.append(f"{name}: {n} dependents")
+        cycles = [r for r in facts.get("risk_areas") or [] if r.get("type") == "circular_dependency"]
+        if cycles:
+            parts.append("There are import cycles (see risk areas).")
 
         return {
-            "title": f"{risk_level} coupling ({density} links/module)",
+            "title": f"{level} coupling ({per_file} imports per file)",
             "description": " ".join(parts),
-            "evidence": evidence
+            "evidence": evidence,
         }
