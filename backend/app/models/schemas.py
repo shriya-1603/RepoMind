@@ -34,54 +34,6 @@ class AnalysisStatusResponse(BaseModel):
     message: str
 
 
-class ImpactDependencyNode(BaseModel):
-    id: str
-    type: Literal['file', 'function', 'class', 'import', 'repository']
-    label: str
-    metadata: Dict[str, Any]
-
-
-class ImpactDependencyCounts(BaseModel):
-    upstream: int
-    downstream: int
-    total: int
-
-
-class ImpactAnalysisRealResponse(BaseModel):
-    source: Literal['neo4j', 'mock']
-    targetNode: ImpactDependencyNode
-    upstreamDependencies: List[ImpactDependencyNode]
-    downstreamDependencies: List[ImpactDependencyNode]
-    affectedFiles: List[str]
-    affectedFunctions: List[str]
-    affectedClasses: List[str]
-    dependencyCounts: ImpactDependencyCounts
-    riskScore: int
-    explanation: str
-
-
-class ChangeSimulationRequest(BaseModel):
-    target: str
-
-
-class BlastRadiusDetail(BaseModel):
-    direct: int
-    indirect: int
-    total: int
-
-
-class ChangeSimulationRealResponse(BaseModel):
-    source: Literal['neo4j', 'mock']
-    target: Dict[str, Any]
-    directlyAffectedFiles: List[str]
-    directlyAffectedFunctions: List[str]
-    indirectlyAffectedFunctions: List[str]
-    affectedClasses: List[str]
-    blastRadius: BlastRadiusDetail
-    riskScore: int
-    explanation: str
-
-
 # ── Repository Architect Schemas ──────────────────────────────────────────
 
 class ArchitectureModule(BaseModel):

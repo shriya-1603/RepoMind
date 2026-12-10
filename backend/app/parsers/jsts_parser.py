@@ -447,6 +447,16 @@ class JSTSParser:
                         else:
                             calls.append({"name": name, "line": line, "type": "attribute", "receiver": receiver})
                         seen.add(key)
+            elif node.type == "new_expression":
+                # `new Foo(...)` / `new ns.Foo(...)` instantiates class Foo
+                ctor = node.child_by_field_name("constructor")
+                if ctor is not None:
+                    name = self._text(ctor).split(".")[-1].split("<")[0]
+                    line = node.start_point[0] + 1
+                    key = (name, "new", line)
+                    if name and name.isidentifier() and key not in seen:
+                        calls.append({"name": name, "line": line, "type": "identifier", "constructor": True})
+                        seen.add(key)
             for child in node.children:
                 traverse(child)
 

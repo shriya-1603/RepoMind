@@ -5,12 +5,44 @@ import json
 import logging
 import uuid
 import os
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 from app.graph.neo4j_client import Neo4jClient, get_neo4j_client
 from app.services.import_resolver import ImportResolver
 
 logger = logging.getLogger(__name__)
+
+
+# Receivers that are language/runtime APIs, never repository code.
+_GLOBAL_RECEIVERS = frozenset({
+    "JSON", "Object", "Array", "Math", "Promise", "console", "process", "Buffer", "Reflect", "Number",
+    "String", "Date", "Symbol", "Map", "Set", "Error", "path", "fs", "url", "util", "os", "crypto", "qs",
+    "querystring", "assert", "http", "https", "events", "zlib", "net", "window", "document", "React",
+    "System", "Objects", "Arrays", "Collections", "Integer", "Long", "Double", "Boolean", "Character",
+    "Float", "Short", "Byte", "Thread", "Class", "Optional", "Stream", "Files", "Paths",
+    "os.path", "sys", "re", "json", "logging", "typing", "t", "functools", "itertools", "collections",
+    "subprocess", "shutil", "time", "datetime", "inspect", "warnings", "importlib", "asyncio",
+})
+
+# Methods that built-in types also have; a call to one of these with an unknown
+# receiver is far more likely to hit the built-in than a repository function.
+_COMMON_METHOD_NAMES = frozenset({
+    "append", "extend", "insert", "remove", "pop", "clear", "copy", "count", "index", "sort", "reverse",
+    "get", "set", "add", "update", "keys", "values", "items", "setdefault", "discard", "has", "delete",
+    "join", "split", "strip", "lstrip", "rstrip", "replace", "format", "lower", "upper", "startswith",
+    "endswith", "encode", "decode", "find", "match", "search", "test", "exec", "slice", "splice", "concat",
+    "push", "shift", "unshift", "map", "filter", "reduce", "forEach", "some", "every", "includes",
+    "indexOf", "then", "catch", "finally", "resolve", "reject", "call", "apply", "bind", "toString",
+    "valueOf", "toJSON", "equals", "hashCode", "length", "size", "isEmpty", "contains", "put", "close",
+    "read", "write", "open", "flush", "send", "emit", "on", "once", "off", "next", "iter", "parse",
+    "stringify", "log", "error", "warn", "info", "debug", "trace", "run", "start", "stop", "wait",
+    "load", "save", "init", "render", "create", "build", "handle", "process", "execute", "apply",
+    "getName", "getValue", "setValue", "getType", "toArray", "iterator", "hasNext", "stream", "of",
+    "charAt", "substring", "trim", "getClass", "compareTo", "intValue", "longValue", "doubleValue",
+    "toLowerCase", "toUpperCase", "isPresent", "orElse", "getKey", "entrySet", "keySet", "addAll",
+    "removeAll", "containsKey", "containsValue", "getOrDefault", "putAll", "subList", "asList",
+    "assign", "freeze", "entries", "fill", "flat", "flatMap", "findIndex", "lastIndexOf", "localeCompare",
+})
 
 
 class GraphService:
@@ -403,6 +435,10 @@ class GraphService:
             the same directory (Go, Java, Kotlin) or namespace (C#)."""
             m = meta_by_path.get(path) or {}
             lang = m.get("language", "")
+            if lang in ("java", "kotlin") and m.get("package"):
+                # Same declared package, wherever the file lives (src/main and src/test)
+                return [p for p in files_by_package.get(m["package"], []) if p != path
+                        and (meta_by_path.get(p) or {}).get("language") == lang]
             if lang in ("go", "java", "kotlin"):
                 return [p for p in files_by_dir.get(_dir_of(path), []) if p != path
                         and (meta_by_path.get(p) or {}).get("language") == lang]
@@ -452,23 +488,29 @@ class GraphService:
                 if file_path not in symbol_tables:
                     continue
                 module = imp.get("module", "")
-                for target_path in target_paths:
-                    target_file_id = file_node_ids.get(target_path)
-                    if not target_file_id or target_path not in symbol_tables:
-                        continue
-                    names = imp.get("names", [])
-                    if not names:
-                        # For module-level imports, bind the module name itself
-                        symbol_tables[file_path][module] = target_file_id
-                    else:
-                        aliases = imp.get("aliases") or {}
-                        for name in names:
-                            orig = aliases.get(name, name)
-                            if orig in symbol_tables[target_path]:
-                                symbol_tables[file_path][name] = symbol_tables[target_path][orig]
-                            else:
-                                # Map module name/alias to target_file_id
-                                symbol_tables[file_path][name] = target_file_id
+                targets = [tp for tp in target_paths if file_node_ids.get(tp) and tp in symbol_tables]
+                if not targets:
+                    continue
+                names = imp.get("names", [])
+                if not names:
+                    # For module-level imports, bind the module name itself
+                    symbol_tables[file_path][module] = file_node_ids[targets[0]]
+                    continue
+                aliases = imp.get("aliases") or {}
+                for name in names:
+                    orig = aliases.get(name, name)
+                    # One import record can cover several files (Java merges the
+                    # classes of a package): bind each name to its own file.
+                    bound = next((symbol_tables[tp][orig] for tp in targets if orig in symbol_tables[tp]), None)
+                    if not bound:
+                        own = [tp for tp in targets
+                               if os.path.splitext(os.path.basename(tp))[0] == orig or tp.endswith(f"/{orig}/__init__.py")]
+                        if own:
+                            bound = file_node_ids[own[0]]
+                        elif len(targets) == 1:
+                            bound = file_node_ids[targets[0]]   # `from pkg import name` re-exported elsewhere
+                    if bound:
+                        symbol_tables[file_path][name] = bound
 
         # Build and resolve Calls
         BUILTINS = {"print", "len", "range", "str", "int", "dict", "list", "set", "tuple", "open", "dir", "type", "sum", "min", "max", "abs"}
@@ -572,6 +614,57 @@ class GraphService:
                         continue
                     return fid
             return None
+
+        # Name → definitions, for method calls whose receiver type is unknown
+        # (`app.add_url_rule()`, `res.status()`, `new Builder().add()`).
+        defs_by_name: Dict[str, List[Tuple[str, str]]] = {}   # name → [(func_id, file)]
+        for f in funcs_list:
+            fid = func_node_ids.get(self._func_key(f))
+            if fid and f.get("name"):
+                defs_by_name.setdefault(f["name"], []).append((fid, f.get("file", "")))
+
+        def _lang_family(path: str) -> str:
+            lang = (meta_by_path.get(path) or {}).get("language", "")
+            return "js" if lang in ("javascript", "typescript", "js", "ts") else lang
+
+        def _is_test_file(path: str) -> bool:
+            return (meta_by_path.get(path) or {}).get("category", "source") == "test"
+
+        # Local names bound to packages outside the repository (`mime = require('mime-types')`,
+        # `import requests`): their methods are never repository code.
+        external_names: Dict[str, Set[str]] = {}
+        for imp, target_paths in imports_resolved:
+            # Only module-level imports bind a name for the whole file.
+            if target_paths or not imp.get("runtime", True):
+                continue
+            bound_names = list(imp.get("names") or [])
+            if not bound_names and imp.get("module"):
+                bound_names = [str(imp["module"]).split(".")[0]]
+            external_names.setdefault(imp.get("file", ""), set()).update(bound_names)
+
+        def _unique_name_target(name: str, call_file: str, receiver: str) -> Optional[str]:
+            """The one repository function a method call can mean, judged by name.
+
+            Used only when the receiver's type is unknown. Skips runtime APIs
+            (JSON.stringify, path.resolve, …) and method names that built-in
+            types also have (append, get, push, …) unless the definition is in
+            the calling file."""
+            root = (receiver or "").split(".")[0].split("(")[0].strip()
+            if root in _GLOBAL_RECEIVERS or root in external_names.get(call_file, ()):
+                return None
+            fam = _lang_family(call_file)
+            cands = [(fid, fp) for fid, fp in defs_by_name.get(name, []) if _lang_family(fp) == fam]
+            if not cands:
+                return None
+            same_file = [c for c in cands if c[1] == call_file]
+            if len(same_file) == 1:
+                return same_file[0][0]
+            if name in _COMMON_METHOD_NAMES or len(name) < 4:
+                return None
+            if len(cands) == 1:
+                return cands[0][0]
+            non_test = [c for c in cands if not _is_test_file(c[1])]
+            return non_test[0][0] if len(non_test) == 1 else None
 
         for call in parsed_output.get("calls", []):
             callee_name = call.get("name", "")
@@ -987,11 +1080,15 @@ class GraphService:
                                     if callee_name in own_defs.get(cand, {}):
                                         fb_id, fb_method = own_defs[cand][callee_name], "package_member"
                                         break
+                if not fb_id and call_type == "attribute" and receiver not in ("super", "super()"):
+                    fb_id = _unique_name_target(callee_name, call_file, receiver or "")
+                    fb_method = "unique_name" if fb_id else None
                 if fb_id:
                     resolved_target_id = fb_id
                     classification = "USER_DEFINED"
                     resolution_method = fb_method or "fallback"
-                    confidence = "HIGH" if fb_method in ("same_package", "self_method", "own_class_method", "package_member") else "MEDIUM"
+                    confidence = ("HIGH" if fb_method in ("same_package", "self_method", "own_class_method", "package_member")
+                                  else "LOW" if fb_method == "unique_name" else "MEDIUM")
 
             # Log resolution
             if resolved_target_id:
@@ -1121,12 +1218,30 @@ class GraphService:
         self._batch_merge_relationships(analysis_id, "File", "Class", "FILE_CONTAINS_CLASS", file_class_rels_dedup)
         self._batch_merge_relationships(analysis_id, "File", "Import", "FILE_IMPORTS_MODULE", file_import_rels_dedup)
         self._batch_merge_relationships(analysis_id, "Class", "Class", "CLASS_INHERITS_CLASS", inheritance_rels_dedup)
+        # Instantiating a class (`Flask(...)`, `new Foo()`) calls its constructor;
+        # classes without one keep the edge on the class node. (Previously these
+        # edges were dropped: the writer only matched Function → Function.)
+        ctor_of_class: Dict[str, str] = {}
+        for cls in classes_list:
+            cid = class_node_ids.get(self._class_key(cls))
+            own = methods_of.get((cls.get("file", ""), cls.get("name", "")), {})
+            for ctor_name in ("__init__", "constructor", cls.get("name", "")):
+                if cid and ctor_name in own:
+                    ctor_of_class[cid] = own[ctor_name]
+                    break
+        for r in call_rels_dedup:
+            tgt = str(r.get("target", ""))
+            if tgt.startswith("class:") and tgt in ctor_of_class and ctor_of_class[tgt] != r.get("source"):
+                r["target"] = ctor_of_class[tgt]
+                r["instantiates"] = tgt
         # Calls made at module / script top level have the file as caller
-        fn_calls = [r for r in call_rels_dedup if str(r.get("source", "")).startswith("func:")]
-        file_calls = [{**r, "type": "FILE_CALLS_FUNCTION"} for r in call_rels_dedup
-                      if str(r.get("source", "")).startswith("file:") and str(r.get("target", "")).startswith("func:")]
-        self._batch_merge_relationships(analysis_id, "Function", "Function", "FUNCTION_CALLS_FUNCTION", fn_calls)
-        self._batch_merge_relationships(analysis_id, "File", "Function", "FILE_CALLS_FUNCTION", file_calls)
+        def _calls(src_prefix: str, dst_prefix: str, rel_type: str) -> List[Dict[str, Any]]:
+            return [{**r, "type": rel_type} for r in call_rels_dedup
+                    if str(r.get("source", "")).startswith(src_prefix) and str(r.get("target", "")).startswith(dst_prefix)]
+        self._batch_merge_relationships(analysis_id, "Function", "Function", "FUNCTION_CALLS_FUNCTION", _calls("func:", "func:", "FUNCTION_CALLS_FUNCTION"))
+        self._batch_merge_relationships(analysis_id, "Function", "Class", "FUNCTION_CALLS_FUNCTION", _calls("func:", "class:", "FUNCTION_CALLS_FUNCTION"))
+        self._batch_merge_relationships(analysis_id, "File", "Function", "FILE_CALLS_FUNCTION", _calls("file:", "func:", "FILE_CALLS_FUNCTION"))
+        self._batch_merge_relationships(analysis_id, "File", "Class", "FILE_CALLS_FUNCTION", _calls("file:", "class:", "FILE_CALLS_FUNCTION"))
         self._batch_merge_relationships(analysis_id, "Class", "Function", "CLASS_CONTAINS_FUNCTION", class_func_rels_dedup)
         self._batch_merge_relationships(analysis_id, "File", "File", "FILE_IMPORTS_FILE", file_imports_file_rels_dedup)
 
@@ -1394,242 +1509,6 @@ class GraphService:
         nodes = self._fetch_nodes(analysis_id, include_imports, include_history)
         edges = self._fetch_edges(analysis_id, include_imports, include_history)
         return {"nodes": nodes, "edges": edges}
-
-    def get_impact_analysis_for_target(self, analysis_id: str, target: str) -> Optional[Dict[str, Any]]:
-        """Perform a 2-hop Neo4j traversal to compute impact analysis for a target."""
-        target_node = self._find_target_node(analysis_id, target)
-        if not target_node:
-            return None
-
-        target_id = target_node["id"]
-        upstream_nodes = self._gather_related_nodes(analysis_id, target_id, incoming=True)
-        downstream_nodes = self._gather_related_nodes(analysis_id, target_id, incoming=False)
-
-        affected_files = set()
-        affected_functions = set()
-        affected_classes = set()
-        all_related = []
-
-        for node in upstream_nodes + downstream_nodes:
-            node_type = node.get("type", "unknown")
-            label = node.get("label", "")
-            if node_type == "file":
-                affected_files.add(label)
-            elif node_type == "function":
-                affected_functions.add(label)
-            elif node_type == "class":
-                affected_classes.add(label)
-            all_related.append(node)
-
-        dependency_counts = {
-            "upstream": len(upstream_nodes),
-            "downstream": len(downstream_nodes),
-            "total": len({n["id"] for n in upstream_nodes + downstream_nodes}),
-        }
-
-        risk_score = self._score_impact(analysis_id, target_id, upstream_nodes, downstream_nodes)
-        explanation = self._build_explanation(target_node, upstream_nodes, downstream_nodes, risk_score)
-
-        return {
-            "source": "neo4j",
-            "targetNode": target_node,
-            "upstreamDependencies": upstream_nodes,
-            "downstreamDependencies": downstream_nodes,
-            "affectedFiles": sorted(list(affected_files)),
-            "affectedFunctions": sorted(list(affected_functions)),
-            "affectedClasses": sorted(list(affected_classes)),
-            "dependencyCounts": dependency_counts,
-            "riskScore": risk_score,
-            "explanation": explanation,
-        }
-
-    def simulate_change_real(self, analysis_id: str, target: str) -> Optional[Dict[str, Any]]:
-        """Simulate a change with the richer /change-simulation-real response shape.
-
-        Returns blastRadius as {direct, indirect, total} and uses
-        directlyAffectedFiles / directlyAffectedFunctions / indirectlyAffectedFunctions.
-        Falls back to None if target not found so caller can use mock.
-        """
-        target_node = self._find_target_node(analysis_id, target)
-        if not target_node:
-            logger.info(
-                "[change-sim-real] target=%s not found in analysis_id=%s — will use mock fallback",
-                target, analysis_id,
-            )
-            return None
-
-        target_id = target_node["id"]
-        logger.info(
-            "[change-sim-real] source=neo4j target_id=%s target_label=%s analysis_id=%s",
-            target_id, target_node.get("label"), analysis_id,
-        )
-
-        # 1-hop directly affected files
-        directly_affected_files = self._collect_string_values(
-            "MATCH (tgt {id: $target_id, analysis_id: $analysis_id})\n"
-            "MATCH (f:File {analysis_id: $analysis_id})\n"
-            "WHERE (tgt)-[*1..1]-(f)\n"
-            "RETURN DISTINCT f.rel_path AS value\n",
-            {"analysis_id": analysis_id, "target_id": target_id},
-        )
-
-        # 1-hop directly affected functions
-        directly_affected_functions = self._collect_string_values(
-            "MATCH (tgt {id: $target_id, analysis_id: $analysis_id})\n"
-            "MATCH (fn:Function {analysis_id: $analysis_id})\n"
-            "WHERE (tgt)-[*1..1]-(fn)\n"
-            "RETURN DISTINCT fn.name AS value\n",
-            {"analysis_id": analysis_id, "target_id": target_id},
-        )
-
-        # 2-hop indirectly affected functions
-        indirectly_affected_functions = self._collect_string_values(
-            "MATCH (tgt {id: $target_id, analysis_id: $analysis_id})\n"
-            "MATCH (fn:Function {analysis_id: $analysis_id})\n"
-            "WHERE (tgt)-[:FUNCTION_CALLS_FUNCTION*2..3]-(fn)\n"
-            "RETURN DISTINCT fn.name AS value\n",
-            {"analysis_id": analysis_id, "target_id": target_id},
-        )
-
-        # Affected classes (up to 2 hops via relevant relationship types)
-        affected_classes = self._collect_string_values(
-            "MATCH (tgt {id: $target_id, analysis_id: $analysis_id})\n"
-            "MATCH (c:Class {analysis_id: $analysis_id})\n"
-            "WHERE (tgt)-[*1..2]-(c)\n"
-            "AND ALL(r IN [(tgt)-[r2*1..2]-(c) | r2][0] WHERE type(r) IN "
-            "['CLASS_INHERITS_CLASS', 'FILE_CONTAINS_CLASS', 'FUNCTION_CALLS_FUNCTION'])\n"
-            "RETURN DISTINCT c.name AS value\n",
-            {"analysis_id": analysis_id, "target_id": target_id},
-        )
-
-        direct_count = len(set(directly_affected_files + directly_affected_functions))
-        indirect_count = len(set(indirectly_affected_functions))
-        total_count = len(set(
-            directly_affected_files + directly_affected_functions +
-            indirectly_affected_functions + affected_classes
-        ))
-
-        risk_score = self._calculate_change_risk_score(
-            len(directly_affected_files),
-            len(directly_affected_functions),
-            len(indirectly_affected_functions),
-            len(affected_classes),
-        )
-
-        explanation_items = (directly_affected_files + directly_affected_functions + affected_classes)[:10]
-        explanation = (
-            f"If this {'function' if target_node.get('type') == 'function' else 'node'} changes, "
-            f"these modules may be impacted: {', '.join(explanation_items)}"
-            f"{'...' if len(explanation_items) >= 10 else ''}"
-        )
-
-        logger.info(
-            "[change-sim-real] direct=%d indirect=%d total=%d risk=%d",
-            direct_count, indirect_count, total_count, risk_score,
-        )
-
-        return {
-            "source": "neo4j",
-            "target": target_node,
-            "directlyAffectedFiles": directly_affected_files,
-            "directlyAffectedFunctions": directly_affected_functions,
-            "indirectlyAffectedFunctions": indirectly_affected_functions,
-            "affectedClasses": affected_classes,
-            "blastRadius": {
-                "direct": direct_count,
-                "indirect": indirect_count,
-                "total": total_count,
-            },
-            "riskScore": risk_score,
-            "explanation": explanation,
-        }
-
-    def simulate_change(self, analysis_id: str, target: str) -> Optional[Dict[str, Any]]:
-        target_node = self._find_target_node(analysis_id, target)
-        if not target_node:
-            return None
-
-        target_id = target_node["id"]
-
-        direct_files = self._collect_string_values(
-            "MATCH (target {id: $target_id, analysis_id: $analysis_id})\n"
-            "MATCH (f:File {analysis_id: $analysis_id})\n"
-            "MATCH p = (target)-[*1..1]-(f)\n"
-            "RETURN DISTINCT f.rel_path AS value\n",
-            {"analysis_id": analysis_id, "target_id": target_id},
-        )
-
-        direct_functions = self._collect_string_values(
-            "MATCH (target {id: $target_id, analysis_id: $analysis_id})\n"
-            "MATCH (fn:Function {analysis_id: $analysis_id})\n"
-            "MATCH p = (target)-[*1..1]-(fn)\n"
-            "RETURN DISTINCT fn.name AS value\n",
-            {"analysis_id": analysis_id, "target_id": target_id},
-        )
-
-        indirect_functions = self._collect_string_values(
-            "MATCH (target {id: $target_id, analysis_id: $analysis_id})\n"
-            "MATCH (fn:Function {analysis_id: $analysis_id})\n"
-            "WHERE (target)-[:FUNCTION_CALLS_FUNCTION*2..3]-(fn)\n"
-            "RETURN DISTINCT fn.name AS value\n",
-            {"analysis_id": analysis_id, "target_id": target_id},
-        )
-
-        affected_classes = self._collect_string_values(
-            "MATCH (target {id: $target_id, analysis_id: $analysis_id})\n"
-            "MATCH (c:Class {analysis_id: $analysis_id})\n"
-            "MATCH p = (target)-[*1..2]-(c)\n"
-            "WHERE ALL(r IN relationships(p) WHERE type(r) IN ['CLASS_INHERITS_CLASS', 'FILE_CONTAINS_CLASS', 'FUNCTION_CALLS_FUNCTION'])\n"
-            "RETURN DISTINCT c.name AS value\n",
-            {"analysis_id": analysis_id, "target_id": target_id},
-        )
-
-        unique_items = set(direct_files + direct_functions + indirect_functions + affected_classes)
-        blast_radius = len(unique_items)
-        risk_score = self._calculate_change_risk_score(
-            len(direct_files), len(direct_functions), len(indirect_functions), len(affected_classes)
-        )
-        explanation_base = ', '.join((direct_files + direct_functions + affected_classes)[:10])
-        explanation = (
-            f"If this function changes, these modules may be impacted: "
-            f"{explanation_base}{'...' if len(direct_files + direct_functions + affected_classes) > 10 else ''}"
-        )
-
-        return {
-            "source": "neo4j",
-            "target": target_node.get("label", target),
-            "directFiles": direct_files,
-            "directFunctions": direct_functions,
-            "indirectFunctions": indirect_functions,
-            "affectedClasses": affected_classes,
-            "blastRadius": blast_radius,
-            "riskScore": risk_score,
-            "explanation": explanation,
-        }
-
-    def _collect_string_values(self, query: str, parameters: Dict[str, Any]) -> List[str]:
-        rows = self._client.run_query(query, parameters)
-        return [row.get("value") for row in rows if row.get("value")]
-
-    def _calculate_change_risk_score(
-        self,
-        direct_files_count: int,
-        direct_functions_count: int,
-        indirect_functions_count: int,
-        affected_classes_count: int,
-    ) -> int:
-        score = (
-            direct_files_count * 8
-            + direct_functions_count * 7
-            + indirect_functions_count * 4
-            + affected_classes_count * 5
-            + 15
-        )
-        return min(100, max(20, score))
-
-    # ------------------------------------------------------------------
-    # Clear
-    # ------------------------------------------------------------------
 
     def clear_graph_for_analysis(self, analysis_id: str) -> None:
         """
@@ -2118,144 +1997,6 @@ class GraphService:
     # Private – utilities
     # ------------------------------------------------------------------
 
-    def _find_target_node(self, analysis_id: str, target: str) -> Optional[Dict[str, Any]]:
-        """Search for a node matching target name/path up to 2 hops."""
-        query = """
-        MATCH (n {analysis_id: $analysis_id})
-        WHERE n.name CONTAINS $target OR n.path CONTAINS $target OR n.module CONTAINS $target OR n.rel_path CONTAINS $target
-        LIMIT 1
-        RETURN
-            n.id AS id,
-            labels(n)[0] AS type,
-            CASE labels(n)[0]
-                WHEN 'File' THEN n.rel_path
-                WHEN 'Function' THEN n.name
-                WHEN 'Class' THEN n.name
-                ELSE n.id
-            END AS label,
-            properties(n) AS metadata
-        """
-        results = self._client.run_query(query, {"analysis_id": analysis_id, "target": target})
-        if not results:
-            return None
-
-        row = results[0]
-        node_type = (row.get("type") or "unknown").lower()
-        metadata = dict(row.get("metadata") or {})
-        metadata.pop("id", None)
-        return {
-            "id": row.get("id", ""),
-            "type": node_type,
-            "label": row.get("label", ""),
-            "metadata": metadata,
-        }
-
-    def _gather_related_nodes(self, analysis_id: str, target_id: str, incoming: bool = True) -> List[Dict[str, Any]]:
-        """Gather up to 2-hop related nodes (upstream dependencies or downstream dependents)."""
-        if incoming:
-            # Upstream: nodes that the target depends on (incoming edges)
-            query = """
-            MATCH (target {id: $target_id, analysis_id: $analysis_id})
-            MATCH (related {analysis_id: $analysis_id})<-[*1..2]-(target)
-            WHERE NOT labels(related)[0] = 'Commit'
-            RETURN DISTINCT
-                related.id AS id,
-                labels(related)[0] AS type,
-                CASE labels(related)[0]
-                    WHEN 'File' THEN related.rel_path
-                    WHEN 'Function' THEN related.name
-                    WHEN 'Class' THEN related.name
-                    ELSE related.id
-                END AS label,
-                properties(related) AS metadata
-            """
-        else:
-            # Downstream: nodes that depend on the target (outgoing edges)
-            query = """
-            MATCH (target {id: $target_id, analysis_id: $analysis_id})
-            MATCH (related {analysis_id: $analysis_id})-[*1..2]->(target)
-            WHERE NOT labels(related)[0] = 'Commit'
-            RETURN DISTINCT
-                related.id AS id,
-                labels(related)[0] AS type,
-                CASE labels(related)[0]
-                    WHEN 'File' THEN related.rel_path
-                    WHEN 'Function' THEN related.name
-                    WHEN 'Class' THEN related.name
-                    ELSE related.id
-                END AS label,
-                properties(related) AS metadata
-            """
-        
-        raw = self._client.run_query(query, {"target_id": target_id, "analysis_id": analysis_id})
-        nodes = []
-        for row in raw:
-            node_type = (row.get("type") or "unknown").lower()
-            metadata = dict(row.get("metadata") or {})
-            metadata.pop("id", None)
-            nodes.append(
-                {
-                    "id": row.get("id", ""),
-                    "type": node_type,
-                    "label": row.get("label", ""),
-                    "metadata": metadata,
-                }
-            )
-        return nodes
-
-    def _score_impact(
-        self,
-        analysis_id: str,
-        target_id: str,
-        upstream: List[Dict[str, Any]],
-        downstream: List[Dict[str, Any]],
-    ) -> int:
-        """
-        Calculate risk score (0-100) based on:
-        - Node degree (how many connections)
-        - Cross-file references (higher risk)
-        - Inheritance chains (higher risk)
-        - Function call density (higher complexity)
-        """
-        # Base score from dependency counts
-        base_score = 20
-        
-        # Upstream dependencies score (higher = more risk if many deps)
-        upstream_count = len(upstream)
-        upstream_score = min(upstream_count * 4, 25)
-        
-        # Downstream dependents score (higher = more risk if many dependents)
-        downstream_count = len(downstream)
-        downstream_score = min(downstream_count * 5, 35)
-        
-        # Cross-file references boost
-        cross_file_upstream = sum(1 for n in upstream if n.get("type") == "file")
-        cross_file_downstream = sum(1 for n in downstream if n.get("type") == "file")
-        cross_file_score = (cross_file_upstream + cross_file_downstream) * 2
-        
-        # Inheritance chain complexity boost
-        inheritance_score = 0
-        for node in upstream + downstream:
-            metadata = node.get("metadata", {})
-            if metadata.get("bases") or node.get("type") == "class":
-                inheritance_score += 3
-        inheritance_score = min(inheritance_score, 10)
-        
-        # Function call density
-        function_calls_score = 0
-        for node in upstream + downstream:
-            if node.get("type") == "function":
-                function_calls_score += 2
-        function_calls_score = min(function_calls_score, 8)
-        
-        # Combine scores with diminishing returns
-        total = base_score + upstream_score + downstream_score + cross_file_score + inheritance_score + function_calls_score
-        return min(100, total)
-
-    # ------------------------------------------------------------------
-    # Semantic Search
-    # ------------------------------------------------------------------
-
     def get_semantic_search(self, analysis_id: str, query: str, limit: int = 50) -> List[Dict[str, Any]]:
         """Search functions, classes, files, and imports for a given query.
 
@@ -2378,42 +2119,6 @@ class GraphService:
             r["score"] = min(1.0, max(0.0, float(r.get("score", 0))))
 
         return results_sorted[:limit]
-
-    def _build_explanation(
-        self,
-        target: Dict[str, Any],
-        upstream: List[Dict[str, Any]],
-        downstream: List[Dict[str, Any]],
-        risk_score: int,
-    ) -> str:
-        """Generate a human-readable risk explanation."""
-        target_label = target.get("label", "unknown")
-        target_type = target.get("type", "node")
-
-        level = "critical" if risk_score >= 80 else "high" if risk_score >= 60 else "medium" if risk_score >= 40 else "low"
-
-        explanation = f"**{level.upper()} IMPACT** — Modifying {target_type} `{target_label}` affects {len(downstream)} downstream dependents.\n\n"
-
-        if upstream:
-            explanation += f"**{len(upstream)} upstream dependencies** provide essential services:\n"
-            for node in upstream[:3]:
-                explanation += f"- `{node['label']}` ({node['type']})\n"
-            if len(upstream) > 3:
-                explanation += f"- ... and {len(upstream) - 3} more\n"
-
-        if downstream:
-            explanation += f"\n**{len(downstream)} downstream consumers** rely on this:\n"
-            for node in downstream[:3]:
-                explanation += f"- `{node['label']}` ({node['type']})\n"
-            if len(downstream) > 3:
-                explanation += f"- ... and {len(downstream) - 3} more\n"
-
-        if risk_score >= 70:
-            explanation += f"\n**Recommendation**: Comprehensive testing required. Deploy behind feature flag."
-        elif risk_score >= 50:
-            explanation += f"\n**Recommendation**: Run full test suite before merge."
-
-        return explanation
 
     @staticmethod
     def _func_key(func: Dict[str, Any]) -> str:

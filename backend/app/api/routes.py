@@ -5,9 +5,6 @@ from app.models.schemas import (
     AnalyzeRepoRequest,
     AnalyzeRepoResponse,
     AnalysisStatusResponse,
-    ImpactAnalysisRealResponse,
-    ChangeSimulationRequest,
-    ChangeSimulationRealResponse,
     RepositorySummaryReal,
     RepositoryActivityResponse,
     AnalysisMetrics,
@@ -432,15 +429,14 @@ def graph_real(
 
 
 
-@router.get('/impact-analysis-real/{analysis_id}', response_model=ImpactAnalysisRealResponse)
-def impact_analysis_real(analysis_id: str, target: str = Query(..., min_length=1)) -> ImpactAnalysisRealResponse:
-    """Impact analysis for one node. 404 when the target is not in the graph."""
+def _impact_service_call(fn):
     client = None
     try:
         client = Neo4jClient()
         if not client.test_connection():
             raise HTTPException(status_code=503, detail='Graph database unavailable')
-        result = GraphService(client=client).get_impact_analysis_for_target(analysis_id, target)
+        from app.services.impact_service import ImpactService
+        return fn(ImpactService(client))
     except HTTPException:
         raise
     except Exception as exc:
@@ -449,9 +445,25 @@ def impact_analysis_real(analysis_id: str, target: str = Query(..., min_length=1
     finally:
         if client is not None:
             client.close()
+
+
+@router.get('/impact-analysis-real/{analysis_id}')
+def impact_analysis_real(analysis_id: str, target: str = Query(..., min_length=1)) -> Any:
+    """What depends on a file, class or function (callers, importers, subclasses).
+
+    `target` is a node id from /impact-targets, or an exact file path or symbol
+    name. 404 when nothing in this analysis matches exactly.
+    """
+    result = _impact_service_call(lambda svc: svc.analyze(analysis_id, target))
     if not result:
         raise HTTPException(status_code=404, detail='Target not found in this analysis')
-    return ImpactAnalysisRealResponse(**result)
+    return result
+
+
+@router.get('/impact-targets/{analysis_id}')
+def impact_targets(analysis_id: str, q: str = Query(..., min_length=1), limit: int = Query(20, ge=1, le=50)) -> Any:
+    """Type-ahead for Impact Analysis: files, classes and functions matching `q`."""
+    return {'results': _impact_service_call(lambda svc: svc.search_targets(analysis_id, q, limit))}
 
 
 @router.get('/semantic-search-real/{analysis_id}')
@@ -559,47 +571,6 @@ def repository_summary_real(analysis_id: str) -> RepositorySummaryReal:
     finally:
         if client is not None:
             client.close()
-
-
-@router.post('/change-simulation-real/{analysis_id}', response_model=ChangeSimulationRealResponse)
-def change_simulation_real(analysis_id: str, payload: ChangeSimulationRequest) -> ChangeSimulationRealResponse:
-    """POST /change-simulation-real/{analysis_id}
-
-    Runs a Neo4j graph traversal (up to 2 hops) to estimate the blast radius
-    when the given target node changes. 404 when the target is not found.
-
-    Input:  { "target": "<node id | function name | class name | file path>" }
-    Output: ChangeSimulationRealResponse with structured blastRadius dict.
-    """
-    target = payload.target.strip()
-    logger.info('[change-sim-real] analysis_id=%s target=%s', analysis_id, target)
-
-    try:
-        client = Neo4jClient()
-        if not client.test_connection():
-            raise HTTPException(status_code=503, detail='Graph database unavailable')
-
-        svc = GraphService(client=client)
-        result = svc.simulate_change_real(analysis_id, target)
-        client.close()
-
-        if result:
-            logger.info(
-                '[change-sim-real] source=neo4j target=%s direct=%d indirect=%d total=%d risk=%d',
-                target,
-                result['blastRadius']['direct'],
-                result['blastRadius']['indirect'],
-                result['blastRadius']['total'],
-                result['riskScore'],
-            )
-            return ChangeSimulationRealResponse(**result)
-
-    except HTTPException:
-        raise
-    except Exception as exc:
-        logger.warning('[change-sim-real] neo4j failed: %s', exc)
-        raise HTTPException(status_code=503, detail='Graph database unavailable')
-    raise HTTPException(status_code=404, detail='Target not found in this analysis')
 
 
 @router.get('/repositories/{analysis_id}/commits')

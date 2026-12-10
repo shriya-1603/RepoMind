@@ -115,24 +115,7 @@ export interface RealGraphResponse {
   edges: RealGraphEdge[];
 }
 
-export interface ImpactScenario {
-  id: string;
-  title: string;
-  summary: string;
-  affectedFiles: string[];
-  outcome: string;
-}
 
-export interface ImpactAnalysis {
-  id: string;
-  targetFile: string;
-  riskLevel: 'low' | 'medium' | 'high' | 'critical';
-  directDependents: string[];
-  transitiveDependents: string[];
-  impactScore: number;
-  recommendations: string[];
-  scenarios: ImpactScenario[];
-}
 
 export interface SemanticHit {
   file: string;
@@ -176,66 +159,11 @@ export interface SemanticSearchResponse {
   error?: string | null;
 }
 
-export interface ImpactDependencyNode {
-  id: string;
-  type: 'file' | 'function' | 'class' | 'import' | 'repository';
-  label: string;
-  metadata: Record<string, unknown>;
-}
 
-export interface ImpactDependencyCounts {
-  upstream: number;
-  downstream: number;
-  total: number;
-}
 
-export interface ImpactAnalysisRealData {
-  source: 'neo4j' | 'mock';
-  targetNode: ImpactDependencyNode;
-  upstreamDependencies: ImpactDependencyNode[];
-  downstreamDependencies: ImpactDependencyNode[];
-  affectedFiles: string[];
-  affectedFunctions: string[];
-  affectedClasses: string[];
-  dependencyCounts: ImpactDependencyCounts;
-  riskScore: number;
-  explanation: string;
-}
 
-export interface ChangeSimulationResponse {
-  source: 'neo4j' | 'mock';
-  target: string;
-  directFiles: string[];
-  directFunctions: string[];
-  indirectFunctions: string[];
-  affectedClasses: string[];
-  blastRadius: number;
-  riskScore: number;
-  explanation: string;
-}
 
-export interface BlastRadiusDetail {
-  direct: number;
-  indirect: number;
-  total: number;
-}
 
-export interface ChangeSimulationRealResponse {
-  source: 'neo4j' | 'mock';
-  target: {
-    id: string;
-    type: string;
-    label: string;
-    metadata: Record<string, unknown>;
-  };
-  directlyAffectedFiles: string[];
-  directlyAffectedFunctions: string[];
-  indirectlyAffectedFunctions: string[];
-  affectedClasses: string[];
-  blastRadius: BlastRadiusDetail;
-  riskScore: number;
-  explanation: string;
-}
 
 
 
@@ -452,19 +380,8 @@ export const invalidateGraphReal = (analysisId?: string) => {
 };
 
 
-export const getImpactAnalysisReal = async (analysisId: string, target: string) => {
-  return apiFetch<ImpactAnalysisRealData>(
-    `/impact-analysis-real/${analysisId}?target=${encodeURIComponent(target)}`
-  );
-};
 
 
-export const runChangeSimulationReal = async (analysisId: string, target: string) => {
-  return apiFetch<ChangeSimulationRealResponse>(`/change-simulation-real/${analysisId}`, {
-    method: 'POST',
-    body: JSON.stringify({ target }),
-  });
-};
 
 
 export const getSemanticSearchReal = async (analysisId: string, query: string) => {
@@ -581,3 +498,55 @@ export const getCommitHistory = async (
   return apiFetch<CommitHistoryResponse>(`/repositories/${analysisId}/commits${queryStr}`);
 };
 
+// ── Impact analysis ────────────────────────────────────────────────────────
+
+export type ImpactNodeType = 'function' | 'class' | 'file';
+
+export interface ImpactNode {
+  id: string;
+  type: ImpactNodeType;
+  label: string;          // Class.method, function name, or file path
+  name: string;
+  filePath: string;
+  line?: number | null;
+  category: 'source' | 'test' | 'docs' | string;
+  language?: string;
+}
+
+export interface ImpactCaller extends ImpactNode {
+  hop: number;            // 1 = calls the target directly
+  via?: string | null;    // id of the node it calls
+  confidence?: 'HIGH' | 'MEDIUM' | 'LOW' | string;
+}
+
+export interface ImpactDependentFile {
+  path: string;
+  hop: number;
+  reason: 'calls' | 'imports';
+  category: string;
+}
+
+export interface ImpactResult {
+  source: 'neo4j';
+  targetNode: ImpactNode & { alternatives?: ImpactNode[] };
+  callers: ImpactCaller[];
+  subclasses: ImpactCaller[];
+  dependentFiles: ImpactDependentFile[];
+  counts: {
+    directCallers: number;
+    indirectCallers: number;
+    subclasses: number;
+    dependentFiles: number;
+    dependentSourceFiles: number;
+    testFiles: number;
+  };
+  maxHops: number;
+  isLowerBound: boolean;
+  language: string;
+}
+
+export const getImpact = (analysisId: string, target: string) =>
+  apiFetch<ImpactResult>(`/impact-analysis-real/${analysisId}?target=${encodeURIComponent(target)}`);
+
+export const searchImpactTargets = (analysisId: string, q: string) =>
+  apiFetch<{ results: ImpactNode[] }>(`/impact-targets/${analysisId}?limit=12&q=${encodeURIComponent(q)}`);

@@ -9,6 +9,7 @@ import {
 import type { RealGraphNode, RealGraphEdge, RecentCommit } from '../services/repoApi';
 import { realNodeTypeConfig } from './RealGraphNode';
 import { useRepo } from '../contexts/RepoContext';
+import { useNavigate } from 'react-router-dom';
 
 interface NodeDetailsPanelProps {
   node: RealGraphNode;
@@ -139,6 +140,7 @@ const webRepoUrl = (repoUrl: string | null): string | null => {
 // ── Main Panel ─────────────────────────────────────────────────────────────────
 
 const NodeDetailsPanel: React.FC<NodeDetailsPanelProps> = memo(({ node, onClose, onExploreNode, rawEdges = [], rawNodes = [], showSiblings = false, onToggleSiblings, latestCommit, commits = [], onCollapse, isExpanded = false, onToggleExpand }) => {
+  const navigate = useNavigate();
   const [selectedCommitForModal, setSelectedCommitForModal] = useState<RecentCommit | null>(null);
   const { repoUrl } = useRepo();
   const webUrl = webRepoUrl(repoUrl);
@@ -261,6 +263,27 @@ const NodeDetailsPanel: React.FC<NodeDetailsPanelProps> = memo(({ node, onClose,
               }}
             >
               <ChevronRight size={13} />
+            </button>
+          )}
+          {(node.type === 'function' || node.type === 'class' || node.type === 'file') && (
+            <button
+              onClick={() => navigate(`/impact?target=${encodeURIComponent(node.id)}`)}
+              style={{
+                background: 'rgba(255,107,26,0.08)',
+                border: '1px solid rgba(255,107,26,0.25)',
+                borderRadius: '6px',
+                color: '#FFB347',
+                cursor: 'pointer',
+                padding: '4px 8px',
+                display: 'flex',
+                alignItems: 'center',
+                gap: '4px',
+                fontSize: '10px',
+                fontWeight: 600,
+              }}
+              title="What depends on this? Open Impact Analysis"
+            >
+              <Zap size={11} /> Impact
             </button>
           )}
           <button
