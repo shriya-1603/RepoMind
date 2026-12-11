@@ -616,7 +616,9 @@ class RepositoryArchitectService:
     def _get_graph_summary(self, analysis_id: str) -> Dict[str, int]:
         query = """
         MATCH (n {analysis_id: $analysis_id})
+        WHERE NOT n:Commit AND (NOT n:File OR coalesce(n.exists_in_current_snapshot, true))
         OPTIONAL MATCH (n)-[r]->(m {analysis_id: $analysis_id})
+        WHERE NOT m:Commit AND NOT type(r) = 'CHANGED'
         RETURN COUNT(DISTINCT n) AS node_count, COUNT(DISTINCT r) AS rel_count
         """
         results = self._client.run_query(query, {"analysis_id": analysis_id})

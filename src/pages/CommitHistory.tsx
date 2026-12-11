@@ -1,11 +1,20 @@
 import React, { useState, useEffect } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useRepo } from '../contexts/RepoContext';
 import { getCommitHistory } from '../services/repoApi';
 import type { CommitHistoryItem } from '../services/repoApi';
-import { Search, GitCommit, ChevronLeft, ChevronRight, AlertCircle, FileText, Plus, Minus, GitBranch } from 'lucide-react';
+import { Search, GitCommit, ChevronLeft, ChevronRight, AlertCircle, FileText, Plus, Minus, GitBranch, ExternalLink, Zap, GitMerge } from 'lucide-react';
+
+/** GitHub/GitLab web URL of the repository, if the analysed URL is one. */
+const webUrlOf = (repoUrl: string | null) => {
+  if (!repoUrl || !/^https:\/\/(github\.com|gitlab\.com)\//.test(repoUrl)) return null;
+  return repoUrl.replace(/\.git$/, '').replace(/\/$/, '');
+};
 
 const CommitHistory: React.FC = () => {
-  const { analysisId, repoName } = useRepo();
+  const { analysisId, repoName, repoUrl } = useRepo();
+  const navigate = useNavigate();
+  const webUrl = webUrlOf(repoUrl);
   const [commits, setCommits] = useState<CommitHistoryItem[]>([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(false);
@@ -46,7 +55,7 @@ const CommitHistory: React.FC = () => {
       }
     } catch (e: any) {
       console.error(e);
-      setError('Unable to load commit history from Neo4j database.');
+      setError('Could not load the commit history. Is the backend running?');
     } finally {
       setLoading(false);
     }
@@ -198,7 +207,7 @@ const CommitHistory: React.FC = () => {
                   onClick={fetchHistory}
                   className="mt-2 text-xs text-indigo-400 hover:text-indigo-300 font-semibold underline"
                 >
-                  Retry Ingestion Query
+                  Retry
                 </button>
               </div>
             ) : commits.length === 0 ? (
@@ -220,8 +229,15 @@ const CommitHistory: React.FC = () => {
                     }`}
                   >
                     <div className="flex items-center justify-between gap-4">
-                      <span className="font-mono text-[11px] text-indigo-400 bg-indigo-500/10 px-1.5 py-0.5 rounded font-bold">
-                        {commit.short_hash}
+                      <span className="flex items-center gap-1.5">
+                        <span className="font-mono text-[11px] text-indigo-400 bg-indigo-500/10 px-1.5 py-0.5 rounded font-bold">
+                          {commit.short_hash}
+                        </span>
+                        {commit.is_merge && (
+                          <span className="text-[9px] text-slate-400 bg-white/5 px-1.5 py-0.5 rounded flex items-center gap-1" title="Merge commit: changes shown against its first parent">
+                            <GitMerge className="w-2.5 h-2.5" /> merge
+                          </span>
+                        )}
                       </span>
                       <span className="text-[10px] text-slate-500">
                         {formatDate(commit.timestamp)}
@@ -337,8 +353,13 @@ const CommitHistory: React.FC = () => {
                   </div>
                   
                   <div className="flex flex-col gap-1 max-h-[220px] overflow-y-auto pr-1">
-                    {selectedCommit.changed_files.length === 0 ? (
-                      <span className="text-xs text-slate-600">No file modification statistics recorded.</span>
+                    {selectedCommit.stats_recorded === false ? (
+                      <span className="text-xs text-slate-500 leading-relaxed">
+                        File-level changes are stored for the newest 100 commits only.
+                        {webUrl ? ' Use “View diff” to see this commit on the host.' : ''}
+                      </span>
+                    ) : selectedCommit.changed_files.length === 0 ? (
+                      <span className="text-xs text-slate-600">This commit changed no files.</span>
                     ) : (
                       selectedCommit.changed_files.map((file) => {
                         let statusColor = 'text-slate-400 bg-slate-500/10';
@@ -359,6 +380,15 @@ const CommitHistory: React.FC = () => {
                               </span>
                             </div>
                             <div className="flex items-center gap-2 flex-shrink-0">
+                              {file.exists && (
+                                <button
+                                  onClick={() => navigate(`/impact?target=${encodeURIComponent(file.path)}`)}
+                                  className="text-[#FFB347]/70 hover:text-[#FFB347]"
+                                  title="What depends on this file? Open Impact Analysis"
+                                >
+                                  <Zap className="w-3 h-3" />
+                                </button>
+                              )}
                               <span className={`text-[9px] uppercase font-bold px-1.5 py-0.5 rounded ${statusColor}`}>
                                 {file.change_type}
                               </span>
@@ -376,20 +406,33 @@ const CommitHistory: React.FC = () => {
                 </div>
               </div>
 
-              {/* Action buttons (Disabled for Phase 12) */}
+              {/* Actions */}
               <div className="p-4 border-t border-white/5 bg-slate-950/60 flex items-center gap-2 mt-auto">
-                <button
-                  disabled
-                  className="flex-1 py-2 bg-slate-800 text-slate-500 disabled:opacity-50 disabled:cursor-not-allowed rounded-lg text-xs font-semibold transition"
-                >
-                  View Diff
-                </button>
-                <button
-                  disabled
-                  className="flex-1 py-2 bg-slate-800 text-slate-500 disabled:opacity-50 disabled:cursor-not-allowed rounded-lg text-xs font-semibold transition"
-                >
-                  Explore Impact
-                </button>
+                {webUrl ? (
+                  <a
+                    href={`${webUrl}/commit/${selectedCommit.hash}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="flex-1 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg text-xs font-semibold transition flex items-center justify-center gap-1.5"
+                  >
+                    View diff <ExternalLink className="w-3 h-3" />
+                  </a>
+                ) : (
+                  <span className="flex-1 py-2 text-center text-[11px] text-slate-600">Diff view needs a GitHub or GitLab URL</span>
+                )}
+                {(() => {
+                  const target = selectedCommit.changed_files.find(f => f.exists);
+                  return (
+                    <button
+                      disabled={!target}
+                      onClick={() => target && navigate(`/impact?target=${encodeURIComponent(target.path)}`)}
+                      title={target ? `What depends on ${target.path}?` : 'None of the files this commit changed still exist (or changes were not recorded)'}
+                      className="flex-1 py-2 bg-[#FF6B1A]/15 hover:bg-[#FF6B1A]/25 text-[#FFB347] disabled:bg-slate-800 disabled:text-slate-600 disabled:cursor-not-allowed rounded-lg text-xs font-semibold transition flex items-center justify-center gap-1.5"
+                    >
+                      <Zap className="w-3 h-3" /> Explore impact
+                    </button>
+                  );
+                })()}
               </div>
 
             </div>

@@ -455,9 +455,10 @@ export const getRepositoryActivity = async (analysisId: string) => {
 
 export interface ChangedFileInfo {
   path: string;
-  change_type: 'added' | 'modified' | 'deleted' | 'renamed';
+  change_type: 'added' | 'modified' | 'deleted' | 'renamed' | 'copied';
   insertions: number;
   deletions: number;
+  exists?: boolean;          // still present in the analysed snapshot
 }
 
 export interface CommitHistoryItem {
@@ -470,11 +471,14 @@ export interface CommitHistoryItem {
   insertions: number;
   deletions: number;
   changed_files: ChangedFileInfo[];
+  is_merge?: boolean;
+  stats_recorded?: boolean;  // per-file changes are stored for the newest commits only
 }
 
 export interface CommitHistoryResponse {
   commits: CommitHistoryItem[];
   total: number;
+  has_more?: boolean;
 }
 
 export const getCommitHistory = async (

@@ -87,7 +87,9 @@ class GraphService:
             "CREATE INDEX function_analysis_id IF NOT EXISTS FOR (fn:Function) ON (fn.analysis_id)",
             "CREATE INDEX class_analysis_id IF NOT EXISTS FOR (c:Class) ON (c.analysis_id)",
             "CREATE INDEX import_analysis_id IF NOT EXISTS FOR (i:Import) ON (i.analysis_id)",
-            "CREATE INDEX file_rel_path IF NOT EXISTS FOR (f:File) ON (f.rel_path)"
+            "CREATE INDEX file_rel_path IF NOT EXISTS FOR (f:File) ON (f.rel_path)",
+            "CREATE INDEX commit_id IF NOT EXISTS FOR (c:Commit) ON (c.id)",
+            "CREATE INDEX commit_analysis_id IF NOT EXISTS FOR (c:Commit) ON (c.analysis_id)"
         ]
         for stmt in statements:
             try:
@@ -1253,157 +1255,72 @@ class GraphService:
         logger.info("Graph stored for analysis_id=%s", analysis_id)
 
     def store_git_history(self, analysis_id: str, repo_path: str) -> None:
-        """
-        Extract commits, developers, changed files, and link them inside Neo4j.
-        """
-        logger.info("[GIT_HISTORY] extraction started")
-        logger.info("[GIT_HISTORY] repository path: %s", repo_path)
-        logger.info("[GIT_HISTORY] repository ID: repo:%s", analysis_id)
-        logger.info("[GIT_HISTORY] analysis ID: %s", analysis_id)
-
+        """Store this analysis's commits: every commit's metadata, and per-file
+        changes for the newest ones. Commit nodes belong to one analysis
+        (id = commit:<analysis>:<hash>), so re-analysing a repository never
+        mixes or duplicates another analysis's data."""
         from app.services.git_history_service import is_git_repository, extract_git_history
         if not is_git_repository(repo_path):
             logger.warning("[GIT_HISTORY] path %s is not a valid git repository", repo_path)
             return
-
-        commits = extract_git_history(repo_path, max_commits=100)
+        commits = extract_git_history(repo_path)
         logger.info("[GIT_HISTORY] extracted %d commits", len(commits))
         if not commits:
             return
 
-        logger.info("[GIT_HISTORY] persisting %d commits to Neo4j", len(commits))
+        batch_size = 2000
+        rows = [{
+            "id": f"commit:{analysis_id}:{c['hash']}",
+            "hash": c["hash"], "short_hash": c["short_hash"], "message": c["message"],
+            "author_name": c["author_name"], "author_email": c["author_email"],
+            "committer_name": c["committer_name"], "timestamp": c["timestamp"],
+            "insertions": c["insertions"], "deletions": c["deletions"], "seq": c["seq"],
+            "is_merge": c["is_merge"], "parent_count": len(c["parent_hashes"]),
+            "stats_recorded": c["stats_recorded"], "analysis_id": analysis_id,
+        } for c in commits]
+        for k in range(0, len(rows), batch_size):
+            self._client.run_write_query(
+                """
+                UNWIND $batch AS c
+                MERGE (co:Commit {id: c.id})
+                SET co += c
+                WITH co, c
+                MATCH (repo:Repository {id: $repo_id})
+                MERGE (repo)-[:HAS_COMMIT]->(co)
+                """,
+                {"batch": rows[k:k + batch_size], "repo_id": f"repo:{analysis_id}"},
+            )
 
-        # 1. Merge Developers
-        devs_batch = []
-        seen_emails = set()
-        for c in commits:
-            email = c["author_email"]
-            if email and email not in seen_emails:
-                seen_emails.add(email)
-                devs_batch.append({
-                    "name": c["author_name"],
-                    "email": email
-                })
-        if devs_batch:
-            query = """
-            UNWIND $batch AS dev
-            MERGE (d:Developer {email: dev.email})
-            ON CREATE SET d.name = dev.name
-            """
-            self._client.run_write_query(query, {"batch": devs_batch})
-
-        # 2. Merge Commits
-        commits_batch = []
-        for c in commits:
-            commits_batch.append({
-                "hash": c["hash"],
-                "short_hash": c["short_hash"],
-                "message": c["message"],
-                "author_name": c["author_name"],
-                "author_email": c["author_email"],
-                "committer_name": c["committer_name"],
-                "timestamp": c["timestamp"],
-                "insertions": c["insertions"],
-                "deletions": c["deletions"],
-                "analysis_id": analysis_id
-            })
-        if commits_batch:
-            query = """
-            UNWIND $batch AS c
-            MERGE (co:Commit {hash: c.hash})
-            ON CREATE SET co.short_hash = c.short_hash,
-                          co.message = c.message,
-                          co.author_name = c.author_name,
-                          co.author_email = c.author_email,
-                          co.committer_name = c.committer_name,
-                          co.timestamp = c.timestamp,
-                          co.insertions = c.insertions,
-                          co.deletions = c.deletions,
-                          co.analysis_id = c.analysis_id
-            """
-            self._client.run_write_query(query, {"batch": commits_batch})
-
-        # 3. Link Commit -> Developer AUTHORED_BY
-        auth_batch = []
-        for c in commits:
-            auth_batch.append({
-                "commit_hash": c["hash"],
-                "email": c["author_email"]
-            })
-        if auth_batch:
-            query = """
-            UNWIND $batch AS item
-            MATCH (co:Commit {hash: item.commit_hash})
-            MATCH (d:Developer {email: item.email})
-            MERGE (co)-[:AUTHORED_BY]->(d)
-            """
-            self._client.run_write_query(query, {"batch": auth_batch})
-
-        # 4. Link Repository -> Commit HAS_COMMIT
-        repo_commit_batch = [{"repo_id": f"repo:{analysis_id}", "commit_hash": c["hash"]} for c in commits]
-        if repo_commit_batch:
-            query = """
-            UNWIND $batch AS item
-            MERGE (repo:Repository {id: item.repo_id})
-            WITH item, repo
-            MATCH (co:Commit {hash: item.commit_hash})
-            MERGE (repo)-[:HAS_COMMIT]->(co)
-            """
-            self._client.run_write_query(query, {"batch": repo_commit_batch})
-
-        # 5. Link Commit -> File CHANGED
-        changed_batch = []
-        for c in commits:
-            for f in c["changed_files"]:
-                rel_path = f["path"]
-                historical_path = os.path.join(repo_path, rel_path)
-                file_id = f"file:{analysis_id}:{historical_path}"
-                changed_batch.append({
-                    "commit_hash": c["hash"],
-                    "file_id": file_id,
-                    "rel_path": rel_path,
-                    "historical_path": historical_path,
-                    "change_type": f["change_type"],
-                    "insertions": f["insertions"],
-                    "deletions": f["deletions"],
-                    "analysis_id": analysis_id
-                })
-        if changed_batch:
-            query = """
-            UNWIND $batch AS item
-            MERGE (f:File {id: item.file_id})
-            ON CREATE SET f.analysis_id = item.analysis_id,
-                          f.rel_path = item.rel_path,
-                          f.path = item.historical_path,
-                          f.exists_in_current_snapshot = false
-            
-            WITH item, f
-            MATCH (co:Commit {hash: item.commit_hash})
-            MERGE (co)-[r:CHANGED]->(f)
-            SET r.change_type = item.change_type,
-                r.insertions = item.insertions,
-                r.deletions = item.deletions
-            """
-            self._client.run_write_query(query, {"batch": changed_batch})
-
-        # 6. Link Commits to their parents: Commit -> Commit PARENT_OF
-        parent_batch = []
-        for c in commits:
-            for parent_hash in c["parent_hashes"]:
-                parent_batch.append({
-                    "parent_hash": parent_hash,
-                    "child_hash": c["hash"]
-                })
-        if parent_batch:
-            query = """
-            UNWIND $batch AS item
-            MATCH (parent:Commit {hash: item.parent_hash})
-            MATCH (child:Commit {hash: item.child_hash})
-            MERGE (parent)-[:PARENT_OF]->(child)
-            """
-            self._client.run_write_query(query, {"batch": parent_batch})
-
-        logger.info("[GIT_HISTORY] persisted %d commits", len(commits))
+        # Changed files link to this analysis's File nodes (same id scheme as the
+        # parsed files); files that no longer exist get a history-only node.
+        changed = [{
+            "commit_id": f"commit:{analysis_id}:{c['hash']}",
+            "file_id": f"file:{analysis_id}:{f['path']}",
+            "rel_path": f["path"],
+            "change_type": f["change_type"],
+            "insertions": f["insertions"],
+            "deletions": f["deletions"],
+            "analysis_id": analysis_id,
+        } for c in commits if c["stats_recorded"] for f in c["changed_files"]]
+        for k in range(0, len(changed), batch_size):
+            self._client.run_write_query(
+                """
+                UNWIND $batch AS item
+                MERGE (f:File {id: item.file_id})
+                ON CREATE SET f.analysis_id = item.analysis_id,
+                              f.rel_path = item.rel_path,
+                              f.exists_in_current_snapshot = false
+                WITH item, f
+                MATCH (co:Commit {id: item.commit_id})
+                MERGE (co)-[r:CHANGED]->(f)
+                SET r.change_type = item.change_type,
+                    r.insertions = item.insertions,
+                    r.deletions = item.deletions
+                """,
+                {"batch": changed[k:k + batch_size]},
+            )
+        logger.info("[GIT_HISTORY] persisted %d commits (%d with file stats)",
+                    len(commits), sum(1 for c in commits if c["stats_recorded"]))
 
     def get_commits_for_analysis(
         self,
@@ -1412,75 +1329,40 @@ class GraphService:
         author: Optional[str] = None,
         commit_hash: Optional[str] = None,
         limit: int = 50,
-        offset: int = 0
+        offset: int = 0,
     ) -> Dict[str, Any]:
-        """
-        Retrieve commits and changed files for a repository analysis under Neo4j,
-        supporting pagination and search filters (message, author, hash).
-        """
-        repo_id = f"repo:{analysis_id}"
-        
-        # 1. Get total count of matching commits
-        count_query = """
-        MATCH (repo:Repository {id: $repo_id})-[:HAS_COMMIT]->(c:Commit)
+        """A page of commits in `git log` order, with optional message / author / hash filters."""
+        params = {"aid": analysis_id, "q": q or None, "author": author or None,
+                  "hash": commit_hash or None, "limit": max(1, min(limit, 200)), "offset": max(0, offset)}
+        where = """
         WHERE ($q IS NULL OR toLower(c.message) CONTAINS toLower($q))
-          AND ($author IS NULL OR toLower(c.author_name) CONTAINS toLower($author) OR toLower(c.author_email) CONTAINS toLower($author))
-          AND ($hash IS NULL OR c.hash STARTS WITH $hash)
-        RETURN count(c) as total
+          AND ($author IS NULL OR toLower(c.author_name) CONTAINS toLower($author)
+               OR toLower(c.author_email) CONTAINS toLower($author))
+          AND ($hash IS NULL OR c.hash STARTS WITH toLower($hash))
         """
-        count_res = self._client.run_query(count_query, {
-            "repo_id": repo_id,
-            "q": q or None,
-            "author": author or None,
-            "hash": commit_hash or None
-        })
-        total = count_res[0]["total"] if count_res else 0
-
-        if total == 0:
-            return {"commits": [], "total": 0}
-
-        # 2. Retrieve page of commits
-        query = """
-        MATCH (repo:Repository {id: $repo_id})-[:HAS_COMMIT]->(c:Commit)
-        WHERE ($q IS NULL OR toLower(c.message) CONTAINS toLower($q))
-          AND ($author IS NULL OR toLower(c.author_name) CONTAINS toLower($author) OR toLower(c.author_email) CONTAINS toLower($author))
-          AND ($hash IS NULL OR c.hash STARTS WITH $hash)
-        
-        WITH c
-        ORDER BY c.timestamp DESC
-        SKIP $offset LIMIT $limit
-        
-        OPTIONAL MATCH (c)-[r:CHANGED]->(f:File)
-        WITH c, collect({
-            path: f.rel_path,
-            change_type: r.change_type,
-            insertions: r.insertions,
-            deletions: r.deletions
-        }) AS changed_files
-        
-        RETURN {
-            hash: c.hash,
-            short_hash: c.short_hash,
-            message: c.message,
-            author_name: c.author_name,
-            author_email: c.author_email,
-            timestamp: c.timestamp,
-            insertions: c.insertions,
-            deletions: c.deletions,
-            changed_files: [f IN changed_files WHERE f.path IS NOT NULL]
-        } AS commit_data
-        """
-        commits_res = self._client.run_query(query, {
-            "repo_id": repo_id,
-            "q": q or None,
-            "author": author or None,
-            "hash": commit_hash or None,
-            "limit": limit,
-            "offset": offset
-        })
-        
-        commits = [item["commit_data"] for item in commits_res]
-        return {"commits": commits, "total": total}
+        count = self._client.run_query(
+            "MATCH (c:Commit {analysis_id: $aid}) " + where + " RETURN count(c) AS total", params)
+        total = count[0]["total"] if count else 0
+        if not total:
+            return {"commits": [], "total": 0, "has_more": False}
+        rows = self._client.run_query(
+            "MATCH (c:Commit {analysis_id: $aid}) " + where + """
+            WITH c ORDER BY c.seq ASC SKIP $offset LIMIT $limit
+            OPTIONAL MATCH (c)-[r:CHANGED]->(f:File)
+            WITH c, collect(CASE WHEN f IS NULL THEN NULL ELSE {
+                path: f.rel_path, change_type: r.change_type, insertions: r.insertions,
+                deletions: r.deletions, exists: coalesce(f.exists_in_current_snapshot, false)} END) AS files
+            RETURN c {.hash, .short_hash, .message, .author_name, .author_email, .timestamp,
+                      .insertions, .deletions, .is_merge, .stats_recorded, .parent_count} AS commit,
+                   files
+            ORDER BY c.seq ASC
+            """, params)
+        commits = []
+        for r in rows:
+            c = dict(r["commit"])
+            c["changed_files"] = sorted((f for f in r["files"] if f), key=lambda f: f["path"])
+            commits.append(c)
+        return {"commits": commits, "total": total, "has_more": params["offset"] + len(commits) < total}
 
     # ------------------------------------------------------------------
     # Public read API
