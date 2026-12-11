@@ -149,13 +149,13 @@ export interface SemanticSearchResult {
 }
 
 export interface SemanticSearchResponse {
-  source: 'neo4j' | 'mock';
+  source: 'neo4j';
   query: string;
   analysis_id?: string;
-  intent?: string;
   synthesis?: string;
   results: SemanticSearchResult[];
   latency_ms?: number;
+  indexed?: number;
   error?: string | null;
 }
 

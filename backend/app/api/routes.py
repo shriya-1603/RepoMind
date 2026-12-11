@@ -472,10 +472,10 @@ def semantic_search_real(
     query: str = Query(..., min_length=1),
     top_k: int = Query(10, ge=1, le=50),
 ):
-    """Return hybrid semantic search results from Neo4j for the analysis.
+    """Search the analysed repository's functions, classes and files.
 
-    Uses multi-token query expansion, docstring/body-snippet matching, and
-    structural ranking (symbol name, file path, entity type).
+    BM25F ranking over identifier words, paths, documentation comments and
+    code (see code_search_service.py).
 
     Returns 503 when Neo4j is unavailable.
 
@@ -523,12 +523,12 @@ def semantic_search_real(
         }
 
     try:
-        from app.services.semantic_search_service import SemanticSearchService
+        from app.services.code_search_service import CodeSearchService
         client = Neo4jClient()
         if not client.test_connection():
             raise RuntimeError('Neo4j unreachable')
 
-        svc = SemanticSearchService(client)
+        svc = CodeSearchService(client)
         result = svc.search(analysis_id, query_clean, top_k=top_k)
         client.close()
 

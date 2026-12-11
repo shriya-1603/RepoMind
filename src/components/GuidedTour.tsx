@@ -37,7 +37,7 @@ const APP_TOUR_STEPS: TourStep[] = [
   },
   {
     target: 'nav-search',
-    title: 'Semantic Search',
+    title: 'Code Search',
     body: 'Ask in plain English, like "where is authentication handled?", and jump straight to the matching functions and files.',
   },
   {

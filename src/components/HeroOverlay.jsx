@@ -229,8 +229,8 @@ export default function HeroOverlay() {
               className="text-white/85 mt-4 max-w-sm leading-relaxed text-base sm:text-lg"
               style={{ textShadow: "0 1px 12px rgba(0,0,0,1)" }}
             >
-              Drop in a GitHub URL. Get a complete architecture map, dependency
-              graph, semantic search, and AI insights — instantly.
+              Drop in a GitHub URL. Get an architecture map, dependency graph,
+              code search and impact analysis in seconds.
             </p>
             <button
               data-testid="launch-btn"

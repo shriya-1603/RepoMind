@@ -5,6 +5,7 @@ Flow-typed .js files are parsed with the TypeScript grammar after a light rewrit
 """
 
 import re
+from app.parsers.doc_comments import body_snippet, leading_doc
 from typing import Dict, List, Optional, Any
 
 try:
@@ -174,6 +175,7 @@ class JSTSParser:
     def _extract_functions(self, root, source_code: str) -> List[Dict[str, Any]]:
         functions = []
         seen: set = set()
+        src_b = source_code.encode("utf-8")
 
         def traverse(node, depth: int = 0):
             if node.type in _FUNCTION_TYPES:
@@ -191,6 +193,8 @@ class JSTSParser:
                         "params": self._get_params(node),
                         "decorators": [],
                         "classname": self._enclosing_class_name(node) if node.type == "method_definition" else "",
+                        "docstring": leading_doc(node, src_b),
+                        "body_snippet": body_snippet(node, src_b),
                     })
             for child in node.children:
                 traverse(child, depth + 1)
@@ -265,6 +269,7 @@ class JSTSParser:
 
     def _extract_classes(self, root, source_code: str) -> List[Dict[str, Any]]:
         classes = []
+        src_b = source_code.encode("utf-8")
 
         def traverse(node):
             if node.type in _CLASS_TYPES:
@@ -283,6 +288,7 @@ class JSTSParser:
                         "line": node.start_point[0] + 1,
                         "bases": [],
                         "methods": methods,
+                        "docstring": leading_doc(node, src_b),
                     })
             for child in node.children:
                 traverse(child)

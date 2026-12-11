@@ -125,11 +125,14 @@ class PythonParser:
                         func_data = {
                             "name": None,
                             "line": definition_child.start_point[0] + 1,
+                            "end_line": definition_child.end_point[0] + 1,
                             "params": [],
                             "param_types": {},
                             "return_type": None,
                             "decorators": decorators,
-                            "local_assignments": []
+                            "local_assignments": [],
+                            "docstring": "",
+                            "body_snippet": "",
                         }
                         if parent_class:
                             func_data["classname"] = parent_class
@@ -143,6 +146,8 @@ class PythonParser:
                                 func_data["return_type"] = subsub.text.decode("utf-8").strip()
                                 func_data["return_type_annotated"] = True
                             elif subsub.type == "block":
+                                func_data["docstring"] = self._extract_docstring(subsub)
+                                func_data["body_snippet"] = subsub.text.decode("utf-8")[:400].strip()
                                 func_data["local_assignments"] = self._extract_local_assignments(subsub, source_code)
                                 func_data["type_narrowings"] = self._extract_type_narrowings(subsub, source_code)
                                 if not func_data.get("return_type"):
@@ -170,7 +175,9 @@ class PythonParser:
                 functions.extend(
                     self._extract_functions_simple(child, source_code, class_name)
                 )
-            elif child.type == "block":
+            elif child.type in ("block", "if_statement", "elif_clause", "else_clause", "try_statement",
+                                "except_clause", "finally_clause", "with_statement"):
+                # Definitions inside `if TYPE_CHECKING:`, try/except fallbacks, etc.
                 functions.extend(
                     self._extract_functions_simple(child, source_code, parent_class)
                 )

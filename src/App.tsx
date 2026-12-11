@@ -88,7 +88,7 @@ const AnimatedRoutes: React.FC = () => {
           <Layout>
             <Suspense fallback={<PageLoader />}>
               <PageTransition>
-                <RequireRepo feature="Semantic Search" description="It answers plain-English questions about your code with the exact files and functions involved.">
+                <RequireRepo feature="Code Search" description="It finds the files and functions that match a plain-English question about your code.">
                   <SemanticSearch />
                 </RequireRepo>
               </PageTransition>

@@ -41,7 +41,7 @@ function Editorial() {
               {[
                 "Repository Intelligence",
                 "Knowledge Graph",
-                "Semantic Search",
+                "Code Search",
                 "Dependency Explorer",
                 "Architecture Insights",
                 "AI Repository Chat",

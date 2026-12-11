@@ -4,7 +4,6 @@ import {
   Search, Sparkles, Send, FileCode,
   Bot, User, Loader2, BookOpen, GitBranch,
 } from 'lucide-react';
-import { useSemanticSearchReal } from '../hooks/useSemanticSearchReal';
 import { useRepo } from '../contexts/RepoContext';
 import { getSemanticSearchReal } from '../services/repoApi';
 import type { SemanticSearchResult } from '../services/repoApi';
@@ -206,13 +205,12 @@ const SemanticSearch: React.FC = () => {
   const { analysisId, repoName } = useRepo();
   const activeRepoLabel = repoName ?? 'this repository';
   const [query, setQuery] = useState('');
-  const [searchTerm, setSearchTerm] = useState('');
   const [messages, setMessages] = useState<Message[]>(() => {
     return analysisId ? [] : [
       {
         id: 'welcome',
         role: 'assistant',
-        content: `Hello! I'm RepoMind's AI assistant. No repository has been imported yet.\n\nImport a repository from the **Dashboard** to start asking questions about its codebase.`,
+        content: `No repository has been imported yet.\n\nImport a repository from the **Dashboard** to start asking questions about its codebase.`,
       },
     ];
   });
@@ -226,23 +224,15 @@ const SemanticSearch: React.FC = () => {
   const inputRef = useRef<HTMLInputElement>(null);
   const chatEndRef = useRef<HTMLDivElement>(null);
 
-  const { data: semanticData, loading: isSearchingReal, warning: searchWarning, error: searchError } = useSemanticSearchReal(
-    analysisId ?? '',
-    searchTerm,
-    repoName ?? '',
-  );
-
-  useEffect(() => {
-    setSearchResults(semanticData?.results || []);
-  }, [semanticData, analysisId]);
-
-  const isLoading = isSearching || isSearchingReal;
+  const [searchError, setSearchError] = useState<string | null>(null);
+  const [indexedCount, setIndexedCount] = useState<number | null>(null);
+  const isLoading = isSearching;
 
   const handleSearch = async (q: string) => {
     if (!q.trim()) return;
     const trimmed = q.trim();
     setQuery('');
-    setSearchTerm(trimmed);
+    setSearchError(null);
 
     const userMsg: Message = { id: `u-${Date.now()}`, role: 'user', content: trimmed };
     const loadingMsg: Message = { id: `l-${Date.now()}`, role: 'assistant', content: '', loading: true };
@@ -258,6 +248,7 @@ const SemanticSearch: React.FC = () => {
     if (analysisId) {
       try {
         const response = await getSemanticSearchReal(analysisId, trimmed);
+        if (typeof response.indexed === 'number') setIndexedCount(response.indexed);
         const durationMs = Date.now() - startTime;
         trackSearch(analysisId, repoName || 'unknown', durationMs, true);
 
@@ -286,7 +277,8 @@ const SemanticSearch: React.FC = () => {
         const durationMs = Date.now() - startTime;
         trackSearch(analysisId, repoName || 'unknown', durationMs, false);
         console.error(err);
-        answerContent = `Failed to perform semantic search on backend: ${err.message || 'Unknown error'}`;
+        answerContent = `Search failed: ${err.message || 'Unknown error'}`;
+        setSearchError(err.message || 'Search failed');
       }
     } else {
       answerContent = 'Import a repository from the **Dashboard** first.';
@@ -321,7 +313,7 @@ const SemanticSearch: React.FC = () => {
           <div>
             <div className="text-sm font-semibold text-slate-300">No Repository Imported</div>
             <p className="text-xs text-slate-500 mt-1 max-w-xs leading-relaxed">
-              Import a repository from the Dashboard to use Semantic Search.
+              Import a repository from the Dashboard to use Code Search.
             </p>
           </div>
         </div>
@@ -339,14 +331,16 @@ const SemanticSearch: React.FC = () => {
               <Sparkles size={16} className="text-white" />
             </div>
             <div>
-              <h1 className="font-semibold text-slate-200 text-sm font-[Syne]">Semantic Code Search</h1>
-              <p className="text-xs text-slate-500">Ask anything about {activeRepoLabel} in natural language</p>
+              <h1 className="font-semibold text-slate-200 text-sm font-[Syne]">Code Search</h1>
+              <p className="text-xs text-slate-500">Describe what you are looking for in {activeRepoLabel}</p>
             </div>
           </div>
-          <div className="flex items-center gap-2">
-            <div className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-            <span className="text-[10px] font-mono text-slate-500 uppercase tracking-widest font-bold">89,234 chunks indexed</span>
-          </div>
+          {indexedCount !== null && (
+            <div className="flex items-center gap-2">
+              <div className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+              <span className="text-[10px] font-mono text-slate-500 uppercase tracking-widest font-bold">{indexedCount.toLocaleString()} definitions indexed</span>
+            </div>
+          )}
         </div>
 
         {/* Suggested Queries or initial page state */}
@@ -437,7 +431,7 @@ const SemanticSearch: React.FC = () => {
                 </motion.button>
               </div>
               <p className="text-[10px] text-slate-700 mt-2 text-center font-mono">
-                AI answers are dynamically generated based on AST indices and semantic knowledge.
+                Results are ranked by matching your words against the repository's names, paths, doc comments and code.
               </p>
             </div>
           </>
@@ -454,15 +448,15 @@ const SemanticSearch: React.FC = () => {
           <div className="flex items-center justify-between gap-3">
             <div className="flex items-center gap-2">
               <BookOpen size={14} className="text-[#DAA520] animate-pulse" />
-              <span className="text-xs font-semibold text-slate-355 font-[Syne]">Matching Chunks</span>
+              <span className="text-xs font-semibold text-slate-355 font-[Syne]">Matches</span>
             </div>
             <div className="flex items-center gap-2">
               <span className="badge badge-cyan text-[10px] font-semibold">{searchResults.length} results</span>
             </div>
           </div>
-          {(searchWarning || searchError) && (
+          {searchError && (
             <div className="text-[10px] text-slate-400 font-mono">
-              {searchWarning || searchError}
+              {searchError}
             </div>
           )}
         </div>

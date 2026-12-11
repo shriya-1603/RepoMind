@@ -70,7 +70,7 @@ const CommandPalette: React.FC<CommandPaletteProps> = ({ isOpen, onClose }) => {
   const actions: CommandItem[] = [
     { id: 'act-dash',   title: 'Jump to Dashboard',         subtitle: 'Overview of repository metrics', category: 'Actions', icon: LayoutDashboard, action: () => { navigate('/dashboard'); onClose(); } },
     { id: 'act-graph',  title: 'Open System Explorer',       subtitle: 'Interactive dependency visualization', category: 'Actions', icon: GitBranch, action: () => { navigate('/graph'); onClose(); } },
-    { id: 'act-search', title: 'Start Semantic Search',     subtitle: 'Ask natural language code questions', category: 'Actions', icon: Sparkles, action: () => { navigate('/search'); onClose(); } },
+    { id: 'act-search', title: 'Open Code Search',          subtitle: 'Find code by describing it in plain English', category: 'Actions', icon: Sparkles, action: () => { navigate('/search'); onClose(); } },
     { id: 'act-impact', title: 'Open Impact Analysis',      subtitle: 'What depends on a file or function', category: 'Actions', icon: Zap, action: () => { navigate('/impact'); onClose(); } },
     { id: 'act-onbd',   title: 'Start AI Onboarding',       subtitle: 'Guided walkthrough of codebase', category: 'Actions', icon: Shield, action: () => { navigate('/onboard'); onClose(); } },
   ];

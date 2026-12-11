@@ -102,7 +102,7 @@ const navItems = [
   { path: '/dashboard', icon: LayoutDashboard, label: 'Dashboard',       shortcut: '1' },
   { path: '/graph',     icon: GitBranch,        label: 'System Explorer',  shortcut: '2' },
   { path: '/commits',   icon: GitCommit,        label: 'Commit History',  shortcut: '3' },
-  { path: '/search',   icon: Search,            label: 'Semantic Search', shortcut: '4' },
+  { path: '/search',   icon: Search,            label: 'Code Search',     shortcut: '4' },
   { path: '/impact',   icon: Zap,               label: 'Impact Analysis', shortcut: '5' },
   { path: '/onboard',  icon: Bot,               label: 'AI Onboarding',   shortcut: '6' },
 ];

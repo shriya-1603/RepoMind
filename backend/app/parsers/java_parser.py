@@ -1,5 +1,6 @@
 """Tree-sitter Java parser for extracting code structure."""
 
+from app.parsers.doc_comments import body_snippet, leading_doc
 from typing import Dict, List, Optional, Any
 
 try:
@@ -59,7 +60,9 @@ class JavaParser:
 
     def _extract_classes(self, root, source_code: str) -> List[Dict[str, Any]]:
         classes = []
-        self._walk_for_types(root, {"class_declaration", "interface_declaration", "enum_declaration"}, classes, self._make_class)
+        self._walk_for_types(root, {"class_declaration", "interface_declaration", "enum_declaration",
+                                    "annotation_type_declaration", "record_declaration"}, classes, self._make_class,
+                             source_code)
         return classes
 
     def _make_class(self, node, source_code: str) -> Optional[Dict[str, Any]]:
@@ -76,6 +79,7 @@ class JavaParser:
                 "line": node.start_point[0] + 1,
                 "bases": [],
                 "methods": methods,
+                "docstring": leading_doc(node, source_code.encode("utf-8")),
             }
         return None
 
@@ -96,6 +100,7 @@ class JavaParser:
 
     def _extract_methods(self, root, source_code: str) -> List[Dict[str, Any]]:
         methods = []
+        src_b = source_code.encode("utf-8")
 
         def traverse(node):
             if node.type in ("method_declaration", "constructor_declaration"):
@@ -114,6 +119,8 @@ class JavaParser:
                         "params": params,
                         "decorators": [],
                         "classname": self._enclosing_class(node),
+                        "docstring": leading_doc(node, src_b),
+                        "body_snippet": body_snippet(node, src_b),
                     })
             for child in node.children:
                 traverse(child)
@@ -255,10 +262,10 @@ class JavaParser:
     # Generic walker
     # ------------------------------------------------------------------
 
-    def _walk_for_types(self, node, target_types: set, results: list, maker):
+    def _walk_for_types(self, node, target_types: set, results: list, maker, source_code: str = ""):
         if node.type in target_types:
-            item = maker(node, "")
+            item = maker(node, source_code)
             if item:
                 results.append(item)
         for child in node.children:
-            self._walk_for_types(child, target_types, results, maker)
+            self._walk_for_types(child, target_types, results, maker, source_code)
