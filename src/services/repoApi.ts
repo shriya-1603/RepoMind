@@ -556,3 +556,28 @@ export const getImpact = (analysisId: string, target: string) =>
 
 export const searchImpactTargets = (analysisId: string, q: string) =>
   apiFetch<{ results: ImpactNode[] }>(`/impact-targets/${analysisId}?limit=12&q=${encodeURIComponent(q)}`);
+
+// ── Onboarding chat ("Ask RepoMind") ───────────────────────────────────────
+
+export interface OnboardingChatSource { file: string; line?: number | null; name?: string }
+
+export interface OnboardingChatResponse {
+  configured: boolean;
+  message?: string;               // set when configured is false
+  answer?: string;
+  sources?: OnboardingChatSource[];
+  unverifiedPaths?: string[];
+  model?: string;
+  refused?: boolean;
+}
+
+export const askOnboardingChat = (
+  analysisId: string,
+  question: string,
+  repoName: string,
+  history: { role: 'user' | 'assistant'; content: string }[],
+) =>
+  apiFetch<OnboardingChatResponse>(`/onboarding-chat/${analysisId}`, {
+    method: 'POST',
+    body: JSON.stringify({ question, repoName, history }),
+  });

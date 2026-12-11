@@ -1,4 +1,7 @@
 import React, { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { askOnboardingChat } from '../services/repoApi';
+import type { OnboardingChatSource } from '../services/repoApi';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   Bot, ChevronRight, ChevronLeft, CheckCircle, FileCode,
@@ -103,14 +106,12 @@ const Stepper: React.FC<{ steps: OnboardingStep[]; currentIdx: number; onClick: 
 };
 
 // ── Chat Messages ─────────────────────────────────────────────────────────
-interface ChatMsg { role: 'user' | 'ai'; text: string; }
-
-const AI_RESPONSES: Record<string, string> = {
-  default: "I can answer any question about this codebase. Try asking about the architecture, key files, testing approach, or anything else!",
-  architecture: "The codebase follows a **feature-slice architecture** with React 18, TypeScript, and Vite. Core state is split between React Query (server), Zustand (client), and React Context (theme/auth).",
-  testing: "Tests use Jest + Testing Library for unit/integration, and Playwright for E2E. Current coverage is **78.4%**, with a CI gate at 70% minimum. Run `npm test` to execute all 166 tests.",
-  auth: "Authentication uses JWT stored in localStorage. The `AuthContext` validates on mount via jwtDecode, and the Axios interceptor attaches tokens to every request automatically.",
-};
+interface ChatMsg {
+  role: 'user' | 'ai';
+  text: string;
+  kind?: 'welcome' | 'answer' | 'setup' | 'error';
+  sources?: OnboardingChatSource[];
+}
 
 // ── Markdown Formatter ────────────────────────────────────────────────────
 const FormattedAnswer: React.FC<{ text: string }> = ({ text }) => {
@@ -372,7 +373,7 @@ const AIOnboarding: React.FC = () => {
   const [stepIdx, setStepIdx] = useState(0);
   const [chatInput, setChatInput] = useState('');
   const [messages, setMessages] = useState<ChatMsg[]>([
-    { role: 'ai', text: "I'm RepoMind's onboarding assistant. I'll guide you through the codebase architecture. Click through the steps above, or ask me anything!" },
+    { role: 'ai', kind: 'welcome', text: 'Ask a question about this repository, like "how does a request get handled?" or "where is configuration loaded?". Answers are written by Claude from the code RepoMind retrieves, and cite the files they rely on.' },
   ]);
   const [isTyping, setIsTyping] = useState(false);
 
@@ -401,21 +402,30 @@ const AIOnboarding: React.FC = () => {
   const currentStep = steps[stepIdx];
   const isLast = steps.length > 0 ? (stepIdx === steps.length - 1) : true;
 
+  const navigate = useNavigate();
+
   const handleAsk = async () => {
-    if (!chatInput.trim()) return;
     const q = chatInput.trim();
+    if (!q || !analysisId || isTyping) return;
     setChatInput('');
+    // Prior answered turns give the model the conversation so far.
+    const history = messages
+      .filter(m => m.role === 'user' || m.kind === 'answer')
+      .map(m => ({ role: m.role === 'user' ? 'user' as const : 'assistant' as const, content: m.text }));
     setMessages(prev => [...prev, { role: 'user', text: q }]);
     setIsTyping(true);
-    await new Promise(r => setTimeout(r, 1200));
-    const lower = q.toLowerCase();
-    const answer =
-      lower.includes('test') ? AI_RESPONSES.testing :
-      lower.includes('auth') ? AI_RESPONSES.auth :
-      lower.includes('architect') || lower.includes('overview') ? AI_RESPONSES.architecture :
-      AI_RESPONSES.default;
-    setMessages(prev => [...prev, { role: 'ai', text: answer }]);
-    setIsTyping(false);
+    try {
+      const res = await askOnboardingChat(analysisId, q, repoName ?? '', history);
+      if (!res.configured) {
+        setMessages(prev => [...prev, { role: 'ai', kind: 'setup', text: res.message ?? 'The onboarding chat is not configured.' }]);
+      } else {
+        setMessages(prev => [...prev, { role: 'ai', kind: res.refused ? 'error' : 'answer', text: res.answer ?? '', sources: res.sources }]);
+      }
+    } catch (err: any) {
+      setMessages(prev => [...prev, { role: 'ai', kind: 'error', text: err?.message || 'Could not get an answer. Try again.' }]);
+    } finally {
+      setIsTyping(false);
+    }
   };
 
   return (
@@ -567,8 +577,8 @@ const AIOnboarding: React.FC = () => {
               <div className="text-left">
                 <div className="text-xs font-bold text-slate-200">Ask RepoMind</div>
                 <div className="text-[9px] text-emerald-450 flex items-center gap-1 font-semibold font-mono">
-                  <div className="w-1 h-1 rounded-full bg-emerald-400 animate-pulse" />
-                  Onboarding bot online
+                  <div className="w-1 h-1 rounded-full bg-emerald-400" />
+                  Answers from this repository's code · Claude
                 </div>
               </div>
             </div>
@@ -587,12 +597,30 @@ const AIOnboarding: React.FC = () => {
                   }`}>
                     {msg.role === 'ai' ? <Bot size={13} className="text-white" /> : <Sparkles size={11} className="text-slate-350" />}
                   </div>
-                  <div className={`max-w-[85%] rounded-2xl px-3 py-2.5 text-xs leading-relaxed text-left ${
+                  <div className={`max-w-[85%] rounded-2xl px-3 py-2.5 text-xs leading-relaxed text-left whitespace-pre-wrap ${
                     msg.role === 'user'
                       ? 'glass-indigo rounded-tr-sm text-slate-200'
+                      : msg.kind === 'setup'
+                      ? 'rounded-tl-sm border border-amber-500/30 bg-amber-500/5 text-amber-200/90'
+                      : msg.kind === 'error'
+                      ? 'rounded-tl-sm border border-rose-500/30 bg-rose-500/5 text-rose-200/90'
                       : 'glass rounded-tl-sm text-slate-400 font-light'
                   }`}>
                     <FormattedAnswer text={msg.text} />
+                    {msg.sources && msg.sources.length > 0 && (
+                      <div className="mt-2 pt-2 border-t border-white/5 flex flex-wrap gap-1.5 whitespace-normal">
+                        {msg.sources.map(src => (
+                          <button
+                            key={`${src.file}:${src.line ?? ''}`}
+                            onClick={() => navigate(`/graph?node=${encodeURIComponent(`file:${analysisId}:${src.file}`)}`)}
+                            className="font-mono text-[10px] px-2 py-0.5 rounded-full border border-white/10 text-slate-400 hover:text-[#FFB347] hover:border-[#FFB347]/40"
+                            title="Open this file in System Explorer"
+                          >
+                            {src.file.split('/').pop()}{src.line ? `:${src.line}` : ''}
+                          </button>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 </motion.div>
               ))}
@@ -622,7 +650,7 @@ const AIOnboarding: React.FC = () => {
                   value={chatInput}
                   onChange={e => setChatInput(e.target.value)}
                   onKeyDown={e => e.key === 'Enter' && handleAsk()}
-                  placeholder="Ask onboarding assistant..."
+                  placeholder="Ask about this repository…"
                   className="flex-1 bg-transparent text-xs text-slate-300 placeholder-slate-655 focus:outline-none"
                 />
                 <motion.button
@@ -656,7 +684,7 @@ const AIOnboarding: React.FC = () => {
                 <Sparkles size={14} className="text-indigo-400" />
                 <h3 className="text-sm font-bold text-indigo-300">Architecture Summary</h3>
               </div>
-              <p className="text-xs text-slate-400 leading-relaxed">{architectSummary.data.aiSummary}</p>
+              <p className="text-xs text-slate-400 leading-relaxed"><FormattedAnswer text={architectSummary.data.aiSummary} /></p>
             </div>
           </GlassCard>
 

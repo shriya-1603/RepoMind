@@ -46,6 +46,7 @@ export default defineConfig({
       '/impact-targets': backend,
       '/semantic-search-real': backend,
       '/repository-activity': backend,
+      '/onboarding-chat': backend,
     },
   },
 })

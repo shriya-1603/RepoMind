@@ -5,6 +5,27 @@ import os
 BACKEND_DIR = Path(__file__).resolve().parents[2]
 
 
+def _load_dotenv(path: Path) -> None:
+    """Read KEY=VALUE lines from backend/.env into the environment without
+    overriding variables that are already set. Values are never logged."""
+    try:
+        lines = path.read_text(encoding='utf-8').splitlines()
+    except OSError:
+        return
+    for line in lines:
+        line = line.strip()
+        if not line or line.startswith('#') or '=' not in line:
+            continue
+        key, _, value = line.partition('=')
+        key = key.strip().removeprefix('export ').strip()
+        value = value.strip().strip('"').strip("'")
+        if key and key not in os.environ:
+            os.environ[key] = value
+
+
+_load_dotenv(BACKEND_DIR / '.env')
+
+
 def _env_bool(name: str, default: bool) -> bool:
     return os.getenv(name, 'true' if default else 'false').strip().lower() in ('1', 'true', 'yes', 'on')
 
@@ -47,6 +68,7 @@ class Settings:
         self.rate_limit_window_s = _env_int('REPOMIND_RATE_LIMIT_WINDOW_S', 3600)
         self.rate_limit_user = _env_int('REPOMIND_RATE_LIMIT_USER', 30)
         self.rate_limit_anonymous = _env_int('REPOMIND_RATE_LIMIT_ANON', 5)
+        self.chat_rate_limit = _env_int('REPOMIND_CHAT_RATE_LIMIT', 60)  # questions per window
 
         # Local storage locations
         self.storage_dir = Path(os.getenv('REPOMIND_STORAGE_DIR', str(BACKEND_DIR / 'storage')))

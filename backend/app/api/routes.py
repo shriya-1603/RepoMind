@@ -544,6 +544,60 @@ def semantic_search_real(
         raise HTTPException(status_code=503, detail='Graph database unavailable')
 
 
+@router.post('/onboarding-chat/{analysis_id}')
+def onboarding_chat(analysis_id: str, payload: dict, request: Request,
+                    user: Optional[dict] = Depends(get_optional_user)) -> Any:
+    """Answer a question about the repository with Claude, grounded in its code.
+
+    Body: {"question": str, "repoName": str?, "history": [{"role", "content"}]?}
+    Returns {"configured": false, ...} when no Anthropic API key is set.
+    """
+    from app.services.onboarding_chat_service import OnboardingChatService, api_configured
+    question = (payload.get('question') or '').strip()
+    if not question:
+        raise HTTPException(status_code=400, detail='Ask a question.')
+    if len(question) > 2000:
+        raise HTTPException(status_code=400, detail='Question is too long (2,000 characters max).')
+    if not api_configured():
+        return {'configured': False,
+                'message': 'The onboarding chat needs an Anthropic API key. Add ANTHROPIC_API_KEY to backend/.env '
+                           '(see backend/.env.example) and restart the backend.'}
+    # Each question is a paid model call: same per-user / per-IP limits as analyses, scaled up.
+    key = f"chat:user:{user['id']}" if user else f"chat:ip:{_client_ip(request)}"
+    allowed, retry_after = analysis_rate_limiter.hit(key, settings.chat_rate_limit, settings.rate_limit_window_s)
+    if not allowed:
+        raise HTTPException(status_code=429, detail='Too many questions. Please try again later.',
+                            headers={'Retry-After': str(retry_after)})
+
+    import anthropic
+    client = None
+    try:
+        client = Neo4jClient()
+        if not client.test_connection():
+            raise HTTPException(status_code=503, detail='Graph database unavailable')
+        if not _analysis_exists(client, analysis_id):
+            raise HTTPException(status_code=404, detail='Analysis not found')
+        svc = OnboardingChatService(client, anthropic.Anthropic())
+        history = payload.get('history') if isinstance(payload.get('history'), list) else []
+        result = svc.answer(analysis_id, str(payload.get('repoName') or 'this repository'), question, history)
+        return {'configured': True, **result}
+    except HTTPException:
+        raise
+    except anthropic.AuthenticationError:
+        return {'configured': False,
+                'message': 'The Anthropic API key in backend/.env was rejected. Check it and restart the backend.'}
+    except anthropic.RateLimitError:
+        raise HTTPException(status_code=429, detail='The AI service is busy. Try again in a minute.')
+    except anthropic.APIStatusError as exc:
+        logger.error('onboarding chat: Anthropic API error %s', exc.status_code)
+        raise HTTPException(status_code=502, detail='The AI service returned an error. Try again.')
+    except anthropic.APIConnectionError:
+        raise HTTPException(status_code=503, detail='Could not reach the AI service.')
+    finally:
+        if client is not None:
+            client.close()
+
+
 @router.get('/repository-summary-real/{analysis_id}', response_model=RepositorySummaryReal)
 def repository_summary_real(analysis_id: str) -> RepositorySummaryReal:
     """Return comprehensive repository architecture analysis using Neo4j.
