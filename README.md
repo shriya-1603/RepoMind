@@ -1,8 +1,8 @@
 # RepoMind — Repository Intelligence Platform
 
-**Understanding a large, unfamiliar codebase is one of the biggest challenges for software engineers. RepoMind automatically transforms any repository into an interactive knowledge graph, architectural overview, and AI-powered codebase intelligence system.**
+**Understanding a large, unfamiliar codebase is one of the biggest challenges for software engineers. Paste a GitHub URL and RepoMind turns the repository into an interactive dependency graph, an architecture overview, impact analysis ("what breaks if I change this?"), code search and a commit history — every number computed from the code and the git history, and measured against independent ground truth (see [Measured accuracy](#-measured-accuracy)).**
 
-Unlike standard static analysis tools or simple LLM wrappers, RepoMind parses abstract syntax trees (ASTs), constructs deterministic code relationship networks in a graph database, and runs a decoupled, dependency-sorted scheduling engine to generate deep codebase insights, guides, and health diagnostics.
+RepoMind parses source code with tree-sitter (Python, JavaScript/TypeScript, Java, plus Go, Rust, C#, Ruby, PHP, Kotlin and C/C++), resolves imports and calls into a Neo4j graph, and runs a dependency-sorted pipeline of generators that turn graph facts into the dashboard. The one AI feature, the onboarding chat, uses Claude to answer questions from code that RepoMind retrieves, and cites the files it used.
 
 ---
 
@@ -34,29 +34,31 @@ alt="Landing Page Preview" width="100%"/>
 
 ## ✨ Features
 
-* **Multi-Language AST Parsing**: Parses code structures (files, classes, functions, imports, calls) deterministically to establish ground-truth relationships.
-* **Deterministic Code Graph**: Maps dependencies, inheritance structures, and function calls in a Neo4j graph database.
-* **AI-Generated Architecture Summaries**: Generates high-level purpose overviews and reading guides to onboard developers in seconds.
-* **Critical Path & Centrality Detection**: Ranks files by dependency importance, identifying hot-spots and single-points-of-failure.
-* **Semantic Code Search**: Finds relevant components using natural language semantic embeddings, connected to the code graph.
-* **Dynamic Codebase Health Diagnostics**: Scores repositories based on cohesion, complexity, coupling, and circular dependencies.
-* **Local Git History Explorer**: Indexes commit history, contributors, and file touch frequencies to trace historical ownership.
+* **System Explorer** — a zoomable map of the whole repository: folders → files → classes and functions, with real import and call links between them.
+* **Impact Analysis** — pick a function, class or file and see its direct and indirect callers (up to 3 hops), importers, subclasses, the source files to review and the tests to run.
+* **Code Search** — describe what you are looking for ("how is the session cookie signed?") and get the matching functions and files, ranked with BM25 over identifier words, paths, doc comments and code.
+* **Dashboard** — project purpose and domain (from the README and manifests), entry point and call path, reading order, most depended-on files, change hotspots, import cycles and a health score whose every deduction is listed.
+* **Commit History** — every commit in `git log` order with per-file changes for recent commits (merges diffed against their first parent), contributors, and links to the diff and to Impact Analysis.
+* **Onboarding** — a guided "start here" path, plus **Ask RepoMind**: questions answered by Claude from the retrieved code, with file citations (needs an Anthropic API key).
+* **Accounts** — sign up / log in; each account keeps its analysed repositories.
 
 ---
 
-## 📊 Concrete Example Analysis
+## 📏 Measured accuracy
 
-Here are the real-world metrics generated when scanning a standard Python microservices codebase:
+Measured on pallets/flask (Python), expressjs/express (JavaScript), pmndrs/zustand (TypeScript) and google/gson (Java) against independent ground truth. Scripts and method: [`benchmarks/`](benchmarks/README.md).
 
-| Metric | Measured Value |
-| :--- | :--- |
-| **Analyzed Directory** | `python/flask-microservice` |
-| **Total Stored Nodes** | **884** (Files, Classes, Functions, Imports) |
-| **Total Stored Edges** | **2,054** (Calls, Inherits, Imports, Contains) |
-| **Parsed Functions** | **314** |
-| **Parsed Classes** | **67** |
-| **Total Execution Time** | **5.2 seconds** |
-| **Generated Intelligence Reports** | **11** (Domain, Health, Onboarding Guide, etc.) |
+| Feature | What is measured | Result |
+| :--- | :--- | :--- |
+| Import graph | Python file→file import links vs. Python's `ast` (flask, requests, click) | **100% precision, 100% recall** (flask was 89.7% / 98.3% before the Python 3 import fixes) |
+| Impact Analysis | Direct callers of 37 functions vs. a tree-sitter call graph | **94% recall, 100% precision**; affected files: **100% precision, 88% recall** |
+| Code Search | Right file in the top 3 for 100 realistic questions | **91% top-3, 80% top-1** |
+| Code Search (held out) | 30 questions on psf/requests and axios, never used for tuning | **87% top-3, 70% top-1** |
+| Commit History | All 15,443 commits of the 4 repos vs. `git log` | **100%** exact order, author, date and message; newest 100 per repo: exact files and line counts |
+
+Static analysis has limits: calls made through values whose type is only known at runtime (callbacks, dynamic properties, reflection) are not traced, so Impact Analysis labels its results "at least these callers" for dynamic languages.
+
+**Speed** (MacBook, local Neo4j): flask analyses in ~6 s, gson in ~14 s; a 9,415-file TypeScript repository (morluto/rea) in ~99 s (clone 24 s, parse 33 s, graph write 41 s), after which its dashboard loads in under 6 s.
 
 ---
 
@@ -179,8 +181,16 @@ backend/
 │   │   └── routes.py                 # REST Endpoints mapping web clients to controllers
 │   ├── models/
 │   │   └── schemas.py                # Pydantic Schemas validating requests/responses
+│   ├── parsers/                      # tree-sitter parsers (Python, JS/TS, Java, + multi_lang_parser)
 │   ├── services/
-│   │   ├── repository_architect.py   # Main orchestrator service layer
+│   │   ├── parser_service.py         # Walks the repo, picks a parser per file, tags source/test/docs
+│   │   ├── import_resolver.py        # Resolves imports to files (Python 3 rules, tsconfig paths, Java packages…)
+│   │   ├── graph_service.py          # Writes files, symbols, import/call edges and commits to Neo4j
+│   │   ├── impact_service.py         # Impact Analysis: callers, importers, subclasses with hop counts
+│   │   ├── code_search_service.py    # Code Search: BM25F index over names, paths, docs and code
+│   │   ├── onboarding_chat_service.py # "Ask RepoMind": retrieval + Claude, with citations
+│   │   ├── git_history_service.py    # Commits and per-file changes from git
+│   │   ├── repository_architect.py   # Dashboard summary orchestrator
 │   │   └── repository_intelligence/  # Decoupled intelligence pipeline folder
 │   │       ├── engine/
 │   │       │   ├── pipeline.py       # Dependency resolution, sorting, and cycle checks
@@ -209,6 +219,7 @@ backend/
 │   └── graph/
 │       └── neo4j_client.py           # Database connection and Cypher transactions
 └── requirements.txt
+benchmarks/                           # Accuracy evaluators and ground truth (see benchmarks/README.md)
 ```
 
 ---
@@ -232,20 +243,22 @@ backend/
 ## ⚙️ Setup and Installation
 
 ### Backend Setup
-1. Clone the repository and configure a Python virtual environment:
+1. Configure a Python virtual environment and install dependencies:
    ```bash
    cd backend
    python3 -m venv venv
    source venv/bin/activate
    pip install -r requirements.txt
    ```
-2. Set up environment configurations matching your local Neo4j database instance:
+2. Start Neo4j (and optionally Redis) and point the backend at it:
    ```bash
+   docker compose up -d neo4j redis   # Neo4j on :7687 (neo4j/password), Redis on :6379
    export NEO4J_URI="bolt://localhost:7687"
    export NEO4J_USER="neo4j"
    export NEO4J_PASSWORD="password"
    ```
-3. Run the FastAPI development server:
+3. Optional, for the **Ask RepoMind** onboarding chat: copy `backend/.env.example` to `backend/.env` and set `ANTHROPIC_API_KEY`. Everything else works without it.
+4. Run the FastAPI development server:
    ```bash
    uvicorn app.main:app --reload --port 8000
    ```
@@ -259,4 +272,7 @@ backend/
    ```bash
    npm run dev
    ```
-   Open [http://localhost:5174](http://localhost:5174) in your browser to access the dashboard.
+   Open [http://localhost:5174](http://localhost:5174) in your browser.
+
+### Reproducing the accuracy numbers
+With the backend running: `./benchmarks/run_all.sh` (see [`benchmarks/README.md`](benchmarks/README.md)).

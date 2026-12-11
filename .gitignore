@@ -45,3 +45,6 @@ __pycache__/
 # Local secrets (e.g. ANTHROPIC_API_KEY) and per-analysis runtime data
 backend/.env
 backend/.repomind/
+
+# Benchmark working copies and results
+benchmarks/.work/
