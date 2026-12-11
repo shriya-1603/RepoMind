@@ -30,6 +30,10 @@ class DomainGenerator(BaseGenerator):
         if "web_server" in cats:
             labels.append("Web framework or service")
             evidence.append(f"Depends on {names['web_server']}")
+        elif "http_server" in cats:
+            http = sorted(k["name"] for k in known if k["category"] == "http_server")
+            labels.append("Web framework or service")
+            evidence.append("Built on HTTP server components: " + ", ".join(http[:4]))
         if "frontend" in cats:
             labels.append("Web frontend")
             evidence.append(f"Depends on {names['frontend']}")

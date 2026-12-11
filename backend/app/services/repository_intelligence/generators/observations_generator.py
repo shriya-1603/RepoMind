@@ -32,7 +32,7 @@ class ObservationsGenerator(BaseGenerator):
             sizes = sorted(((d, len(set(fs))) for d, fs in communities.items()), key=lambda kv: -kv[1])
             top3 = ", ".join(f"{d or '(root)'} ({n})" for d, n in sizes[:3])
             observations.append({
-                "title": f"Code spread across {len(sizes)} folders",
+                "title": f"Code spread across {len(sizes)} folder{'' if len(sizes) == 1 else 's'}",
                 "description": f"Largest folders by source files: {top3}.",
                 "evidence": [f"{len(sizes)} folders contain source files"],
             })

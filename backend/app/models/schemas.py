@@ -205,6 +205,10 @@ class RepositorySummaryReal(BaseModel):
     # Share of the repository's source files that were analyzed
     coverage: Optional[AnalysisCoverage] = None
 
+    # Source files changed most often in the newest commits (classic churn hotspots)
+    changeHotspots: List[Dict[str, Any]] = []
+    changeWindowCommits: int = 0
+
 
 # ── Repository Activity Schemas ───────────────────────────────────────────────
 

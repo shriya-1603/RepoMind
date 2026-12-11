@@ -2,7 +2,7 @@ import React, { useState, useMemo, useEffect, useCallback, useRef } from 'react'
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   FileCode, Activity, TrendingUp, Zap, Layers, RefreshCw,
-  CheckCircle, Search, Loader2, GitBranch, BarChart3, Shield,
+  Search, Loader2, GitBranch, BarChart3, Shield,
   Bot, ArrowRight, ExternalLink, AlertTriangle, Info,
   Users, Clock, GitCommit, ChevronRight, X,
   Code2, CalendarDays, Cpu, Workflow, BookOpen,
@@ -20,7 +20,6 @@ import {
 import type {
   RepositorySummaryRealData,
   RealGraphResponse,
-  RealGraphNode,
   RepositoryActivityData,
   Contributor,
   RecentCommit,
@@ -87,54 +86,7 @@ function computeHealthScore(
   };
 }
 
-/** Deterministic graph complexity label. */
-function computeGraphComplexity(
-  summary: RepositorySummaryRealData,
-  graphData: RealGraphResponse,
-): { label: 'Low' | 'Moderate' | 'High'; score: number; color: string } {
-  const nodes = graphData.nodes.length;
-  const edges = graphData.edges.length;
-  const parsedFiles = Math.max(summary.totalFiles, 1);
 
-  const score =
-    nodes * 0.3 +
-    edges * 0.4 +
-    summary.totalImports * 0.2 +
-    (summary.totalFunctions / parsedFiles) * 0.1;
-
-  if (score < 30)  return { label: 'Low',      score, color: '#FFB347' };
-  if (score < 70)  return { label: 'Moderate', score, color: '#FF6B1A' };
-  return            { label: 'High',     score, color: '#FF6B1A' };
-}
-
-/** Rank hotspot nodes from real graph: incomingEdges + outgoingEdges + functionCount + importCount. */
-function computeHotspots(graphData: RealGraphResponse): {
-  node: RealGraphNode;
-  score: number;
-  incoming: number;
-  outgoing: number;
-}[] {
-  const incoming: Record<string, number> = {};
-  const outgoing: Record<string, number> = {};
-
-  for (const edge of graphData.edges) {
-    outgoing[edge.source] = (outgoing[edge.source] ?? 0) + 1;
-    incoming[edge.target] = (incoming[edge.target] ?? 0) + 1;
-  }
-
-  return graphData.nodes
-    .filter(n => n.type === 'file' || n.type === 'function' || n.type === 'class')
-    .map(node => {
-      const inc = incoming[node.id] ?? 0;
-      const out = outgoing[node.id] ?? 0;
-      const fns = node.metadata?.functions_count ?? 0;
-      const imp = node.metadata?.imports_count ?? 0;
-      const score = inc + out + (fns as number) + (imp as number);
-      return { node, score, incoming: inc, outgoing: out };
-    })
-    .sort((a, b) => b.score - a.score)
-    .slice(0, 6);
-}
 
 /** Fallback: group graph nodes by top-level directory to infer modules. */
 function computeModulesFromGraph(graphData: RealGraphResponse): { name: string; fileCount: number }[] {
@@ -493,8 +445,9 @@ const EmptyDashboard: React.FC = () => {
 const ContributorPanel: React.FC<{
   contributor: Contributor;
   allCommits: RecentCommit[];
+  currentFiles?: Set<string>;
   onClose: () => void;
-}> = ({ contributor, allCommits, onClose }) => {
+}> = ({ contributor, allCommits, currentFiles, onClose }) => {
   const color = avatarColor(contributor.name);
 
   // Filter commits by this contributor (match on authorEmail or authorName)
@@ -643,6 +596,9 @@ const ContributorPanel: React.FC<{
                     <div className="flex items-center justify-between mb-1">
                       <span className="text-[11px] font-mono text-slate-300 truncate max-w-[160px]" title={ft.path}>
                         {fileName}
+                        {currentFiles && currentFiles.size > 0 && !currentFiles.has(ft.path) && (
+                          <span className="ml-1.5 text-[9px] text-slate-600" title="This file no longer exists in the repository">deleted</span>
+                        )}
                       </span>
                       <span className="text-[9px] font-mono text-slate-600 flex-shrink-0 ml-2">
                         {ft.commitCount} commits
@@ -732,14 +688,7 @@ const AITechnicalBriefing: React.FC<{ briefing: RepositoryIntelligence }> = ({ b
   const [showAllIntegrations, setShowAllIntegrations] = useState(false);
   const [showAllObservations, setShowAllObservations] = useState(false);
 
-  const getConfidenceLabel = (pct: number) => {
-    if (pct >= 80) return 'High';
-    if (pct >= 50) return 'Medium';
-    return 'Low';
-  };
-
   const isUnknownDomain = briefing.domain?.domain === 'Unknown';
-  const confidencePct = Math.round(briefing.domain?.confidence ?? 0);
 
   return (
     <motion.div
@@ -754,7 +703,7 @@ const AITechnicalBriefing: React.FC<{ briefing: RepositoryIntelligence }> = ({ b
           <Bot size={16} className="text-[var(--accent)]" />
           <h3 className="font-semibold text-[var(--text-primary)] text-[17px]">Repository Intelligence</h3>
           <span className="px-2 py-0.5 rounded-full text-[9px] font-mono font-bold bg-[var(--accent-dim)] text-[var(--accent-text)] border border-[var(--accent-border)] uppercase tracking-wider">
-            AI Analysis
+            Computed from code
           </span>
         </div>
         {briefing.domain && (
@@ -765,11 +714,6 @@ const AITechnicalBriefing: React.FC<{ briefing: RepositoryIntelligence }> = ({ b
                 {isUnknownDomain ? 'Unknown Domain' : briefing.domain.domain}
               </span>
             </div>
-            {!isUnknownDomain && (
-              <div className="hidden sm:flex items-center gap-1 text-[10px] text-[var(--text-secondary)] font-mono font-bold">
-                <span>{getConfidenceLabel(confidencePct)} Confidence</span>
-              </div>
-            )}
           </div>
         )}
       </div>
@@ -784,11 +728,6 @@ const AITechnicalBriefing: React.FC<{ briefing: RepositoryIntelligence }> = ({ b
                 <p className="text-[13px] text-[var(--text-primary)] leading-relaxed font-light flex-1">
                   {briefing.projectPurpose.description}
                 </p>
-                {!isUnknownDomain && typeof briefing.projectPurpose.confidence === 'number' && (
-                  <div className="flex-shrink-0 px-2 py-0.5 rounded-full text-[9px] font-mono font-bold bg-[var(--accent-dim)] text-[var(--accent-text)] border border-[var(--accent-border)]">
-                    {getConfidenceLabel(briefing.projectPurpose.confidence)} Confidence
-                  </div>
-                )}
               </div>
               {!isUnknownDomain && <EvidenceToggler evidence={briefing.projectPurpose.evidence} />}
             </div>
@@ -797,13 +736,10 @@ const AITechnicalBriefing: React.FC<{ briefing: RepositoryIntelligence }> = ({ b
 
         {/* ── 2. Execution Flow ──────────────────────────────────────────── */}
         {briefing.executionFlow?.length > 0 && briefing.workflowReconstructed ? (
-          <BriefingSection icon={<Workflow size={13} />} title="Execution Flow Reconstructed" accent="var(--accent-gold)">
+          <BriefingSection icon={<Workflow size={13} />} title={briefing.executionFlow?.[0]?.step?.startsWith("Longest internal") ? "Longest Call Chain" : "Execution Flow"} accent="var(--accent-gold)">
             <div className="space-y-4">
               <div className="flex items-center justify-between text-[11px] text-[var(--text-secondary)] font-mono">
-                <span>Call flow paths mapped from AST dependency graph</span>
-                {typeof briefing.workflowConfidence === 'number' && (
-                  <span className="text-[var(--accent-gold)] font-semibold">{getConfidenceLabel(briefing.workflowConfidence)} Confidence</span>
-                )}
+                <span>Followed through the call graph from the entry point</span>
               </div>
               <div className="flex flex-col gap-3">
                 {briefing.executionFlow.map((step, i) => (
@@ -821,7 +757,7 @@ const AITechnicalBriefing: React.FC<{ briefing: RepositoryIntelligence }> = ({ b
             </div>
           </BriefingSection>
         ) : (
-          <BriefingSection icon={<Workflow size={13} />} title="Execution Flow Reconstructed" accent="var(--accent-gold)">
+          <BriefingSection icon={<Workflow size={13} />} title={briefing.executionFlow?.[0]?.step?.startsWith("Longest internal") ? "Longest Call Chain" : "Execution Flow"} accent="var(--accent-gold)">
             <div className="p-4 rounded-xl bg-white/[0.015] border border-white/5 text-[12px] text-[var(--text-secondary)] leading-relaxed italic">
               Dominant runtime path could not be reconstructed with high confidence.
             </div>
@@ -833,10 +769,7 @@ const AITechnicalBriefing: React.FC<{ briefing: RepositoryIntelligence }> = ({ b
           <BriefingSection icon={<BookOpen size={13} />} title="Start Here — Reading Guide" accent="#34D399">
             <div className="space-y-3">
               <div className="text-[11px] text-[#888888] font-mono flex items-center justify-between">
-                <span>Estimated onboarding time: <span className="text-[#34D399] font-bold">{briefing.estimatedOnboardingMinutes} minutes</span></span>
-                {briefing.estimatedUnderstandingPct && (
-                  <span>Target understanding: <span className="text-[#34D399] font-bold">~{briefing.estimatedUnderstandingPct}%</span></span>
-                )}
+                <span>Read these files in order</span>
               </div>
               <div className="space-y-2.5">
                 {briefing.startHere.map((item, i) => {
@@ -937,8 +870,7 @@ const AITechnicalBriefing: React.FC<{ briefing: RepositoryIntelligence }> = ({ b
                   <tr className="border-b border-[#1E1E1E] bg-[#121212]/50 text-[9.5px] font-mono text-[#666666] uppercase tracking-wider">
                     <th className="p-3">File / Path</th>
                     <th className="p-3 text-center">Fan-In (Dependents)</th>
-                    <th className="p-3 text-center">Affected Functions</th>
-                    <th className="p-3 text-center">Affected Modules</th>
+                    <th className="p-3 text-center">Functions defined</th>
                   </tr>
                 </thead>
                 <tbody className="text-[11.5px] font-mono text-[#C0C0C0] divide-y divide-[#161616]">
@@ -953,7 +885,6 @@ const AITechnicalBriefing: React.FC<{ briefing: RepositoryIntelligence }> = ({ b
                       </td>
                       <td className="p-3 text-center font-bold text-[#A78BFA]">{file.fanIn}</td>
                       <td className="p-3 text-center">{file.affectedFunctions}</td>
-                      <td className="p-3 text-center">{file.affectedModules}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -1012,17 +943,6 @@ const AITechnicalBriefing: React.FC<{ briefing: RepositoryIntelligence }> = ({ b
                 <>
                   <div className="flex items-center justify-between mb-3">
                     <span className="text-[14px] font-semibold text-[#E8E8E8]">{briefing.domain.domain}</span>
-                    <span className="text-[11px] font-mono text-[#C084FC] font-semibold">
-                      {getConfidenceLabel(briefing.domain.confidence)} Confidence
-                    </span>
-                  </div>
-                  <div className="h-1.5 rounded-full bg-[#1A1A1A] mb-3 overflow-hidden">
-                    <motion.div
-                      initial={{ width: 0 }}
-                      animate={{ width: `${briefing.domain.confidence}%` }}
-                      transition={{ duration: 0.8, ease: 'easeOut' }}
-                      className="h-full rounded-full bg-gradient-to-r from-[#C084FC] to-[#A78BFA]"
-                    />
                   </div>
                   {briefing.domain.evidence?.length > 0 && (
                     <div className="flex flex-wrap gap-1">
@@ -1177,13 +1097,9 @@ const LoadedDashboard: React.FC = () => {
     [summary, graphData],
   );
 
-  const complexity = useMemo(
-    () => summary && graphData ? computeGraphComplexity(summary, graphData) : null,
-    [summary, graphData],
-  );
 
-  const hotspots = useMemo(
-    () => graphData ? computeHotspots(graphData) : [],
+  const currentFilePaths = useMemo(
+    () => new Set((graphData?.nodes ?? []).filter(n => n.type === 'file').map(n => String(n.metadata?.rel_path ?? n.label))),
     [graphData],
   );
 
@@ -1291,7 +1207,7 @@ const LoadedDashboard: React.FC = () => {
             </div>
 
             <div className="space-y-1">
-              <span className="text-[10px] text-[#A0A0A0] uppercase tracking-wider font-mono font-bold">Contributors</span>
+              <span className="text-[10px] text-[#A0A0A0] uppercase tracking-wider font-mono font-bold" title="People who authored at least one non-merge commit (the same person's names and emails are merged)">Contributors</span>
               <div className="text-3xl font-black text-[#F5F5F5] font-mono">
                 {loadingActivity
                   ? '–'
@@ -1372,19 +1288,17 @@ const LoadedDashboard: React.FC = () => {
           {/* ── Analysis coverage: how much of the repo the numbers describe ── */}
           {summary.coverage && <AnalysisCoverageNote coverage={summary.coverage} />}
 
-          {/* ── Health + Complexity + Coverage row ──────────────────────── */}
-          <div className="grid md:grid-cols-3 gap-5">
+          {/* ── Health ─────────────────────────────────────────────────── */}
+          <div className="grid gap-5">
             {/* Health Score */}
-            <GlassCard delay={0.1} padding="md" className="md:col-span-2">
+            <GlassCard delay={0.1} padding="md">
               <div className="flex items-center gap-2 mb-4">
                 <Shield size={15} className="text-emerald-400" />
                 <h3 className="font-semibold text-slate-200 text-sm">Health Score</h3>
                 <div className="ml-auto group relative">
                   <Info size={13} className="text-slate-600 cursor-help" />
                   <div className="absolute right-0 top-full mt-2 hidden group-hover:block w-64 bg-slate-900 border border-white/10 rounded-xl p-3 text-[11px] text-slate-400 leading-relaxed z-20 shadow-2xl">
-                    <strong className="text-slate-200">Formula:</strong><br />
-                    100 − complexityPenalty − hotspotPenalty − riskPenalty<br />
-                    Each term capped: complexity (0–30), hotspots (0–20), risk (0–30)
+                    Starts at 100. Each issue found in the code (listed here) subtracts the points shown next to it.
                   </div>
                 </div>
               </div>
@@ -1395,52 +1309,6 @@ const LoadedDashboard: React.FC = () => {
               )}
             </GlassCard>
 
-            {/* Complexity + Coverage */}
-            <div className="flex flex-col gap-5">
-              <GlassCard delay={0.15} padding="md">
-                <div className="flex items-center gap-2 mb-3">
-                  <BarChart3 size={14} className="text-cyan-400" />
-                  <h3 className="font-semibold text-slate-200 text-sm">Graph Complexity</h3>
-                </div>
-                {complexity ? (
-                  <div className="flex items-center gap-3">
-                    <span
-                      className="text-2xl font-black font-mono"
-                      style={{ color: complexity.color }}
-                    >
-                      {complexity.label}
-                    </span>
-                    <div className="text-[10px] text-slate-500 font-mono leading-relaxed">
-                      score: {complexity.score.toFixed(1)}<br />
-                      nodes: {graphData?.nodes.length ?? 0} · edges: {graphData?.edges.length ?? 0}
-                    </div>
-                  </div>
-                ) : (
-                  <div className="text-xs text-slate-500 font-mono">–</div>
-                )}
-              </GlassCard>
-
-              <GlassCard delay={0.2} padding="md">
-                <div className="flex items-center gap-2 mb-3">
-                  <CheckCircle size={14} className="text-[#FFB347]" />
-                  <h3 className="font-semibold text-slate-200 text-sm">Parser Coverage</h3>
-                </div>
-                <div className="space-y-2 text-[11px] font-mono">
-                  <div className="flex justify-between">
-                    <span className="text-slate-500">Parsed files</span>
-                    <span className="text-slate-200 font-bold">{summary.totalFiles}</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-slate-500">Total repo files</span>
-                    <span className="text-slate-500 italic">Unavailable</span>
-                  </div>
-                  <div className="flex justify-between border-t border-white/12 pt-2 mt-1">
-                    <span className="text-slate-500">Coverage</span>
-                    <span className="text-[#FFB347] font-bold">Partial</span>
-                  </div>
-                </div>
-              </GlassCard>
-            </div>
           </div>
 
           {/* ── Modules + Hotspots ──────────────────────────────────────── */}
@@ -1497,60 +1365,53 @@ const LoadedDashboard: React.FC = () => {
                 <div className="flex items-center justify-between px-5 py-4 border-b border-white/12">
                   <div className="flex items-center gap-2">
                     <Zap size={14} className="text-rose-400" />
-                    <h3 className="font-semibold text-slate-200 text-sm">Hotspot Files</h3>
+                    <h3 className="font-semibold text-slate-200 text-sm">Change Hotspots</h3>
                   </div>
                   <div className="group relative">
                     <Info size={12} className="text-slate-600 cursor-help" />
                     <div className="absolute right-0 top-full mt-2 hidden group-hover:block w-56 bg-slate-900 border border-white/10 rounded-xl p-3 text-[11px] text-slate-400 leading-relaxed z-20 shadow-2xl">
-                      Ranked by: incoming + outgoing edges + function count + import count
+                      Source files changed in the most commits among the newest {summary.changeWindowCommits ?? 0}. Frequently changed code is where bugs and merge conflicts concentrate.
                     </div>
                   </div>
                 </div>
                 <div className="divide-y divide-white/[0.04]">
-                  {hotspots.length > 0 ? (
-                    hotspots.map(({ node, score, incoming, outgoing }, i) => {
-                      const path = (node.metadata?.rel_path ?? node.metadata?.path ?? node.label ?? '') as string;
-                      const fileName = path.split('/').pop() ?? path;
-                      const pct = hotspots[0].score > 0 ? (score / hotspots[0].score) * 100 : 0;
+                  {(summary.changeHotspots ?? []).length > 0 ? (
+                    summary.changeHotspots!.map((h, i) => {
+                      const top = summary.changeHotspots![0].commits || 1;
                       return (
                         <motion.div
-                          key={node.id}
+                          key={h.path}
                           initial={{ opacity: 0 }}
                           animate={{ opacity: 1 }}
                           transition={{ delay: 0.06 * i }}
                           className="px-5 py-3 hover:bg-white/[0.02] transition-colors group"
                         >
                           <div className="flex items-center justify-between mb-1.5">
-                            <span className="text-xs font-mono text-slate-400 truncate group-hover:text-slate-200 transition-colors max-w-[150px]">
-                              {fileName}
+                            <span className="text-xs font-mono text-slate-400 truncate group-hover:text-slate-200 transition-colors max-w-[150px]" title={h.path}>
+                              {h.path.split('/').pop()}
                             </span>
-                            <span className="text-[9px] font-mono text-slate-600 flex-shrink-0">score {score}</span>
+                            <span className="text-[9px] font-mono text-slate-500 flex-shrink-0">{h.commits} commits</span>
                           </div>
                           <div className="h-1 bg-white/5 rounded-full overflow-hidden mb-1.5">
                             <motion.div
                               initial={{ width: 0 }}
-                              animate={{ width: `${pct}%` }}
+                              animate={{ width: `${(h.commits / top) * 100}%` }}
                               transition={{ duration: 0.7, delay: 0.05 * i }}
                               className="h-full rounded-full"
                               style={{ background: 'linear-gradient(90deg, #FF6B1A, #FFB347)' }}
                             />
                           </div>
                           <div className="flex items-center gap-3 text-[9px] text-slate-600 font-mono">
-                            <span>↑{outgoing} out</span>
-                            <span>↓{incoming} in</span>
-                            <span className="truncate text-slate-500">{path}</span>
+                            <span>{h.linesChanged.toLocaleString()} lines changed</span>
+                            {h.linesOfCode > 0 && <span>{h.linesOfCode.toLocaleString()} LOC</span>}
+                            <span className="truncate text-slate-500">{h.path}</span>
                           </div>
                         </motion.div>
                       );
                     })
-                  ) : graphData ? (
-                    <div className="px-5 py-6 text-xs text-slate-500 font-mono text-center">
-                      No hotspots detected from the current graph.
-                    </div>
                   ) : (
                     <div className="px-5 py-6 text-xs text-slate-500 font-mono text-center">
-                      <Loader2 size={14} className="animate-spin mx-auto mb-2" />
-                      Loading graph data…
+                      No commit history with file changes for this repository.
                     </div>
                   )}
                 </div>
@@ -1775,6 +1636,7 @@ const LoadedDashboard: React.FC = () => {
             <ContributorPanel
               contributor={selectedContributor}
               allCommits={activity?.recentCommits ?? []}
+              currentFiles={currentFilePaths}
               onClose={() => setSelectedContributor(null)}
             />
           </>

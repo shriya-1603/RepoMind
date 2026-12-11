@@ -46,9 +46,10 @@ class ExecutionFlowGenerator(BaseGenerator):
         if len(chain) >= 2:
             path = public.get("path", "")
             steps = [{
-                "step": f"Library entry → {chain[0]} in {path.split('/')[-1]}",
-                "evidence": ["No runtime entry point is declared; this is the longest call path that starts at a "
-                             "function nothing else in the package calls (a public entry)."],
+                "step": f"Longest internal call chain → {chain[0]} in {path.split('/')[-1]}",
+                "evidence": ["This is a library with no runtime entry point, so there is no single execution path. "
+                             "Shown instead: the longest chain of calls inside the package, starting from a function "
+                             "nothing else in the package calls."],
             }]
             prev = chain[0]
             for c in chain[1:]:

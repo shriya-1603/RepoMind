@@ -27,8 +27,10 @@ class HealthGenerator(BaseGenerator):
                 label = f"Import cycle involving {', '.join(loop_files[:3])}"
             else:
                 label = "Import cycle between source files"
-            health_breakdown.append({"label": label, "penalty": 10, "color": "#EF4444"})
-            health_score -= 10
+            penalty = 10 if circular_area.get("severity") in ("high", "critical") else 3
+            health_breakdown.append({"label": label, "penalty": penalty,
+                                     "color": "#EF4444" if penalty >= 10 else "#F59E0B"})
+            health_score -= penalty
 
         # 2. God modules
         god_file = None

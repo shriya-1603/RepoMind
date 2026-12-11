@@ -44,8 +44,8 @@ class ArchitectureGenerator(BaseGenerator):
             nodes = circular_area.get("nodes", [])
             node_names = [n.split("/")[-1] for n in nodes[:2]]
             decisions.append({
-                "title": "Circular dependencies accepted",
-                "description": "Circular import cycles are present. They work at runtime but constrain initialization order and complicate refactoring. This appears to be an accepted trade-off.",
+                "title": "Import cycle",
+                "description": circular_area.get("description") or "Some files import each other in a loop.",
                 "evidence": [f"Circular cycle detected by graph traversal"] + ([f"Involves: {', '.join(node_names)}"] if node_names else []),
             })
 

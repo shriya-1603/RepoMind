@@ -21,7 +21,7 @@ class LayersGenerator(BaseGenerator):
             if not filenames:
                 continue
             unique_files = list(dict.fromkeys(filenames))
-            label = cluster_dir if cluster_dir not in ("", "core") else "Repository root"
+            label = cluster_dir if cluster_dir not in ("", "core", "(repository root)") else "Repository root"
             n_fn = funcs_by_dir.get(cluster_dir, 0)
             layers.append({
                 "name": f"{label}/" if label != "Repository root" else label,

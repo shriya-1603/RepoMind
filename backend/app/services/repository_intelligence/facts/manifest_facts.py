@@ -22,6 +22,10 @@ KNOWN_DEPENDENCIES: Dict[str, tuple] = {
     "starlette": ("Starlette", "web_server"), "aiohttp": ("aiohttp", "web_server"), "tornado": ("Tornado", "web_server"),
     "werkzeug": ("Werkzeug", "web_server"), "uvicorn": ("Uvicorn", "web_server"), "gunicorn": ("Gunicorn", "web_server"),
     "org.springframework.boot:spring-boot-starter-web": ("Spring Boot Web", "web_server"),
+    # Building blocks of HTTP servers/frameworks (what Express itself depends on)
+    "router": ("router", "http_server"), "body-parser": ("body-parser", "http_server"), "finalhandler": ("finalhandler", "http_server"),
+    "serve-static": ("serve-static", "http_server"), "http-errors": ("http-errors", "http_server"),
+    "javax.servlet:javax.servlet-api": ("Servlet API", "http_server"), "jakarta.servlet:jakarta.servlet-api": ("Servlet API", "http_server"),
     # Frontend
     "react": ("React", "frontend"), "react-dom": ("React DOM", "frontend"), "next": ("Next.js", "frontend"),
     "vue": ("Vue", "frontend"), "svelte": ("Svelte", "frontend"), "@angular/core": ("Angular", "frontend"),
@@ -54,9 +58,9 @@ KNOWN_DEPENDENCIES: Dict[str, tuple] = {
 }
 
 _CATEGORY_LABEL = {
-    "web_server": "Web framework", "frontend": "Frontend", "build": "Build tooling", "ml": "Machine learning",
+    "web_server": "Web framework", "http": "HTTP server components", "frontend": "Frontend", "build": "Build tooling", "ml": "Machine learning",
     "data": "Data processing", "ai_api": "AI API", "database": "Database", "cli": "Command-line interface",
-    "mcp": "Agent protocol (MCP)", "http": "HTTP client", "validation": "Validation", "serialization": "Serialization",
+    "mcp": "Agent protocol (MCP)", "http": "HTTP client", "http_server": "HTTP server components", "validation": "Validation", "serialization": "Serialization",
 }
 
 

@@ -48,7 +48,7 @@ class GraphAnalyzer:
                 continue
             parts = rel.split("/")
             if len(parts) <= 1:
-                clusters["core"].append(parts[-1])
+                clusters["(repository root)"].append(parts[-1])
             else:
                 first_dir = parts[0].lower()
                 if first_dir in ("src", "app", "backend", "lib", "source") and len(parts) > 2:

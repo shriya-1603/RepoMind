@@ -312,6 +312,8 @@ export interface RepositorySummaryRealData {
   repositoryIntelligence?: RepositoryIntelligence;
   /** Share of the repository's source files the analysis covered (absent for older analyses). */
   coverage?: AnalysisCoverage | null;
+  changeHotspots?: { path: string; commits: number; linesChanged: number; linesOfCode: number }[];
+  changeWindowCommits?: number;
 }
 
 

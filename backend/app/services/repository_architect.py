@@ -263,6 +263,7 @@ class RepositoryArchitectService:
                 "aiSummary": ai_summary,
                 "repositoryIntelligence": repository_intelligence,
                 "coverage": self._get_coverage(analysis_id),
+                **self._get_change_hotspots(analysis_id),
             }
         except Exception as exc:
             logger.error("Repository analysis failed: %s", exc, exc_info=True)
@@ -613,6 +614,28 @@ class RepositoryArchitectService:
             logger.warning("Summary query skipped (%s): %s", type(exc).__name__, str(exc)[:200])
             return []
 
+    def _get_change_hotspots(self, analysis_id: str, limit: int = 6) -> Dict[str, Any]:
+        """Current source files changed most often in the commits that have per-file stats."""
+        window = self._safe_query(
+            "MATCH (c:Commit {analysis_id: $analysis_id}) WHERE c.stats_recorded RETURN count(c) AS n",
+            {"analysis_id": analysis_id})
+        rows = self._safe_query("""
+        MATCH (c:Commit {analysis_id: $analysis_id})-[r:CHANGED]->(f:File {analysis_id: $analysis_id})
+        WHERE f.exists_in_current_snapshot = true AND coalesce(f.category, 'source') = 'source'
+          AND NOT f.rel_path =~ $config_re
+        RETURN f.rel_path AS path, count(DISTINCT c) AS commits,
+               sum(coalesce(r.insertions, 0) + coalesce(r.deletions, 0)) AS lines_changed,
+               coalesce(f.lines_of_code, 0) AS loc
+        ORDER BY commits DESC, lines_changed DESC LIMIT $limit
+        """, {"analysis_id": analysis_id, "limit": limit,
+              # tool configuration (eslint.config.mjs, .babelrc, setup.cfg …) is not application code
+              "config_re": r"(?i)(.*/)?(\.[^/]+rc(\.[a-z]+)?|[^/]*\.config(\.[a-z]+)*\.[a-z]+|setup\.(py|cfg)|conftest\.py|noxfile\.py|gulpfile\.[a-z]+|gruntfile\.[a-z]+)"})
+        return {
+            "changeHotspots": [{"path": r["path"], "commits": r["commits"], "linesChanged": r["lines_changed"],
+                                "linesOfCode": r["loc"]} for r in rows],
+            "changeWindowCommits": (window[0]["n"] if window else 0),
+        }
+
     def _get_graph_summary(self, analysis_id: str) -> Dict[str, int]:
         query = """
         MATCH (n {analysis_id: $analysis_id})
@@ -767,9 +790,20 @@ class RepositoryArchitectService:
         """, {"analysis_id": analysis_id})
         if circular:
             nodes = list(dict.fromkeys(row.get("node", "") for row in circular))
-            risks.append({"type": "circular_dependency", "severity": "critical", "nodes": nodes,
-                          "description": "Circular dependencies detected, which can cause initialization issues.",
-                          "recommendation": "Refactor to break cycles by introducing intermediary layers."})
+            # Python / JS modules run top to bottom when first imported, so a load-time
+            # cycle can leave names undefined. Java, C#, Kotlin and Go resolve
+            # declarations before running code; a cycle there is legal and only
+            # makes the modules harder to separate.
+            dynamic = any(str(n).endswith((".py", ".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".rb", ".php"))
+                          for n in nodes)
+            if dynamic:
+                risks.append({"type": "circular_dependency", "severity": "high", "nodes": nodes,
+                              "description": "These files import each other at load time, so import order matters and a change can leave a name undefined.",
+                              "recommendation": "Move the shared code into a module both can import, or import inside the function that needs it."})
+            else:
+                risks.append({"type": "circular_dependency", "severity": "low", "nodes": nodes,
+                              "description": "These files reference each other in a loop. The language allows it, but it ties the files together.",
+                              "recommendation": "Only worth untangling if you want to split these files into separate modules."})
         return risks
 
     def _generate_onboarding_path(self, analysis_id, modules, hotspots) -> List[Dict[str, Any]]:

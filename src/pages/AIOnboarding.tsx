@@ -438,16 +438,10 @@ const AIOnboarding: React.FC = () => {
           </motion.h1>
           <p className="text-[#A0A0A0] text-xs mt-2.5">
             {repoName
-              ? <>Start Here · Estimated: 8 minutes · Active workspace: <span className="font-mono text-[#FFB347]">{repoName}</span></>
+              ? <>Start Here · Active workspace: <span className="font-mono text-[#FFB347]">{repoName}</span></>
               : 'Import a repository to generate your personalized onboarding guide'
             }
           </p>
-        </div>
-        <div className="hidden md:flex items-center gap-2">
-          <Shield size={14} className="text-[#4ADE80]" />
-          <span className="text-[10px] font-mono text-[#A0A0A0] uppercase tracking-widest font-bold">
-            {analysisId && architectSummary && architectSummary.data ? `${100 - architectSummary.data.overallRiskScore}%` : '85%'} Onboarding Readiness
-          </span>
         </div>
       </div>
 
@@ -719,9 +713,8 @@ const AIOnboarding: React.FC = () => {
                     <div className="flex items-start justify-between gap-2">
                       <div>
                         <div className="text-[10px] font-mono font-bold text-cyan-300">{file.name}</div>
-                        <div className="text-[8px] text-slate-600 mt-1">{file.dependencyCount} dependents</div>
+                        <div className="text-[8px] text-slate-600 mt-1">{file.dependencyCount} dependent files</div>
                       </div>
-                      <div className="text-xs font-bold text-cyan-400">{(file.criticality * 100).toFixed(0)}%</div>
                     </div>
                   </motion.div>
                 ))}
@@ -746,9 +739,8 @@ const AIOnboarding: React.FC = () => {
                     <div className="flex items-start justify-between gap-2">
                       <div>
                         <div className="text-[10px] font-mono font-bold text-violet-300">{func.name}()</div>
-                        <div className="text-[8px] text-slate-600 mt-1">{func.dependencyCount} calls</div>
+                        <div className="text-[8px] text-slate-600 mt-1">{func.dependencyCount} callers</div>
                       </div>
-                      <div className="text-xs font-bold text-violet-400">{(func.criticality * 100).toFixed(0)}%</div>
                     </div>
                   </motion.div>
                 ))}
@@ -775,7 +767,7 @@ const AIOnboarding: React.FC = () => {
                         <div className="text-[10px] font-mono font-bold text-emerald-300">{cls.name}</div>
                         <div className="text-[8px] text-slate-600 mt-1">{cls.complexity} methods</div>
                       </div>
-                      <div className="text-xs font-bold text-emerald-400">{(cls.criticality * 100).toFixed(0)}%</div>
+                      <div className="text-[10px] font-bold text-emerald-400 text-right">{cls.dependencyCount}<div className="text-[8px] text-slate-600 font-normal">dependents</div></div>
                     </div>
                   </motion.div>
                 ))}
@@ -831,7 +823,10 @@ const AIOnboarding: React.FC = () => {
           <div className="flex items-center justify-between p-4 glass rounded-xl border border-white/5 bg-white/[0.01]">
             <div>
               <div className="text-[9px] font-mono text-slate-500 uppercase tracking-widest font-bold">Overall Risk Score</div>
-              <div className="text-sm text-slate-300 mt-1">This codebase has a <strong>medium risk</strong> profile.</div>
+              <div className="text-sm text-slate-300 mt-1">
+                This codebase has a <strong>{architectSummary.data.overallRiskScore < 30 ? 'low' : architectSummary.data.overallRiskScore < 70 ? 'medium' : 'high'} risk</strong> profile
+                (100 − health score; same scale as the Dashboard).
+              </div>
             </div>
             <div className="flex flex-col items-end">
               <div className="text-3xl font-bold font-mono">{architectSummary.data.overallRiskScore}</div>

@@ -490,7 +490,7 @@ const GraphExplorerInner: React.FC = () => {
     // (This replaces a view that showed only the 35 "top" files.)
     // ──────────────────────────────────────────────────────────────────────────
     if (current.type === 'system' || current.type === 'folder') {
-      const prefix = current.type === 'folder' ? current.id.replace(/^folder:/, '') : '';
+      let prefix = current.type === 'folder' ? current.id.replace(/^folder:/, '') : '';
       const pathOf = (n: RealGraphNode) =>
         ((n.metadata.rel_path as string) || (n.metadata.path as string) || n.label || '').replace(/\\/g, '/');
       const isAuxiliary = (n: RealGraphNode) => {
@@ -498,6 +498,18 @@ const GraphExplorerInner: React.FC = () => {
         return cat === 'test' || cat === 'docs' || CONFIG_FILE_RE.test(pathOf(n));
       };
       const fileNodes = rawNodes.filter(n => n.type === 'file' && (showTestsAndConfig || !isAuxiliary(n)));
+
+      // A folder holding only one sub-folder would show a single box (flask: src/);
+      // open such folders automatically (src/ → src/flask/).
+      for (let depth = 0; depth < 8; depth++) {
+        const rest = fileNodes.map(pathOf)
+          .filter(p => !prefix || p.startsWith(prefix + '/'))
+          .map(p => (prefix ? p.slice(prefix.length + 1) : p));
+        if (!rest.length || rest.some(r => !r.includes('/'))) break;
+        const heads = new Set(rest.map(r => r.split('/')[0]));
+        if (heads.size !== 1) break;
+        prefix = (prefix ? prefix + '/' : '') + [...heads][0];
+      }
 
       // Assign each file under the prefix to a child bucket
       const childOfFile = new globalThis.Map<string, string>();
