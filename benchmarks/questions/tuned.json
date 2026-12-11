@@ -1,0 +1,1802 @@
+[
+ {
+  "id": "flask-conceptual-1",
+  "repo": "flask",
+  "category": "conceptual",
+  "query": "where are url routes registered",
+  "relevant": [
+   "sansio/scaffold.py",
+   "sansio/app.py"
+  ],
+  "source": "original"
+ },
+ {
+  "id": "flask-conceptual-2",
+  "repo": "flask",
+  "category": "conceptual",
+  "query": "how is the session cookie signed",
+  "relevant": [
+   "sessions.py"
+  ],
+  "source": "original"
+ },
+ {
+  "id": "flask-conceptual-3",
+  "repo": "flask",
+  "category": "conceptual",
+  "query": "load configuration from environment variables",
+  "relevant": [
+   "config.py"
+  ],
+  "source": "original"
+ },
+ {
+  "id": "flask-conceptual-4",
+  "repo": "flask",
+  "category": "conceptual",
+  "query": "register an error handler for 404",
+  "relevant": [
+   "sansio/scaffold.py",
+   "sansio/app.py"
+  ],
+  "source": "original"
+ },
+ {
+  "id": "flask-conceptual-5",
+  "repo": "flask",
+  "category": "conceptual",
+  "query": "render a jinja template",
+  "relevant": [
+   "templating.py"
+  ],
+  "source": "original"
+ },
+ {
+  "id": "flask-conceptual-6",
+  "repo": "flask",
+  "category": "conceptual",
+  "query": "build a url for an endpoint",
+  "relevant": [
+   "helpers.py",
+   "src/flask/app.py"
+  ],
+  "source": "original"
+ },
+ {
+  "id": "flask-conceptual-7",
+  "repo": "flask",
+  "category": "conceptual",
+  "query": "send a file to the client",
+  "relevant": [
+   "helpers.py"
+  ],
+  "source": "original"
+ },
+ {
+  "id": "flask-conceptual-8",
+  "repo": "flask",
+  "category": "conceptual",
+  "query": "return a json response",
+  "relevant": [
+   "json/__init__.py",
+   "json/provider.py"
+  ],
+  "source": "original"
+ },
+ {
+  "id": "flask-conceptual-9",
+  "repo": "flask",
+  "category": "conceptual",
+  "query": "find the application in the cli",
+  "relevant": [
+   "cli.py"
+  ],
+  "source": "original"
+ },
+ {
+  "id": "flask-conceptual-10",
+  "repo": "flask",
+  "category": "conceptual",
+  "query": "test client for making requests",
+  "relevant": [
+   "testing.py"
+  ],
+  "source": "original"
+ },
+ {
+  "id": "flask-conceptual-11",
+  "repo": "flask",
+  "category": "conceptual",
+  "query": "flash a message to the next request",
+  "relevant": [
+   "helpers.py"
+  ],
+  "source": "original"
+ },
+ {
+  "id": "flask-conceptual-12",
+  "repo": "flask",
+  "category": "conceptual",
+  "query": "abort with an http error code",
+  "relevant": [
+   "helpers.py"
+  ],
+  "source": "original"
+ },
+ {
+  "id": "flask-conceptual-13",
+  "repo": "flask",
+  "category": "conceptual",
+  "query": "redirect to another page",
+  "relevant": [
+   "helpers.py"
+  ],
+  "source": "original"
+ },
+ {
+  "id": "flask-conceptual-14",
+  "repo": "flask",
+  "category": "conceptual",
+  "query": "register a blueprint on the app",
+  "relevant": [
+   "blueprints.py"
+  ],
+  "source": "original"
+ },
+ {
+  "id": "flask-conceptual-15",
+  "repo": "flask",
+  "category": "conceptual",
+  "query": "run the development server",
+  "relevant": [
+   "src/flask/app.py",
+   "cli.py"
+  ],
+  "source": "original"
+ },
+ {
+  "id": "flask-conceptual-16",
+  "repo": "flask",
+  "category": "conceptual",
+  "query": "push and pop the request context",
+  "relevant": [
+   "ctx.py"
+  ],
+  "source": "original"
+ },
+ {
+  "id": "flask-conceptual-17",
+  "repo": "flask",
+  "category": "conceptual",
+  "query": "tear down the application context",
+  "relevant": [
+   "ctx.py",
+   "src/flask/app.py"
+  ],
+  "source": "original"
+ },
+ {
+  "id": "flask-conceptual-18",
+  "repo": "flask",
+  "category": "conceptual",
+  "query": "load config from a python file",
+  "relevant": [
+   "config.py"
+  ],
+  "source": "original"
+ },
+ {
+  "id": "flask-conceptual-19",
+  "repo": "flask",
+  "category": "conceptual",
+  "query": "serve static files",
+  "relevant": [
+   "src/flask/app.py",
+   "helpers.py",
+   "sansio/scaffold.py",
+   "blueprints.py"
+  ],
+  "source": "original"
+ },
+ {
+  "id": "flask-conceptual-20",
+  "repo": "flask",
+  "category": "conceptual",
+  "query": "run code before each request",
+  "relevant": [
+   "sansio/scaffold.py",
+   "src/flask/app.py"
+  ],
+  "source": "original"
+ },
+ {
+  "id": "flask-conceptual-21",
+  "repo": "flask",
+  "category": "conceptual",
+  "query": "signal sent when a template is rendered",
+  "relevant": [
+   "signals.py",
+   "templating.py"
+  ],
+  "source": "original"
+ },
+ {
+  "id": "flask-conceptual-22",
+  "repo": "flask",
+  "category": "conceptual",
+  "query": "class based views with http methods",
+  "relevant": [
+   "views.py"
+  ],
+  "source": "original"
+ },
+ {
+  "id": "flask-conceptual-23",
+  "repo": "flask",
+  "category": "conceptual",
+  "query": "configure logging for the app",
+  "relevant": [
+   "logging.py"
+  ],
+  "source": "original"
+ },
+ {
+  "id": "flask-conceptual-24",
+  "repo": "flask",
+  "category": "conceptual",
+  "query": "stream a response from a generator",
+  "relevant": [
+   "helpers.py"
+  ],
+  "source": "original"
+ },
+ {
+  "id": "flask-conceptual-25",
+  "repo": "flask",
+  "category": "conceptual",
+  "query": "secret key used to sign sessions",
+  "relevant": [
+   "sessions.py",
+   "sansio/app.py"
+  ],
+  "source": "original"
+ },
+ {
+  "id": "flask-exact-1g",
+  "repo": "flask",
+  "category": "exact",
+  "query": "where is `do_teardown_appcontext` defined",
+  "relevant": [
+   "src/flask/app.py"
+  ],
+  "source": "generated"
+ },
+ {
+  "id": "flask-exact-2g",
+  "repo": "flask",
+  "category": "exact",
+  "query": "where is `prepare_import` defined",
+  "relevant": [
+   "src/flask/cli.py"
+  ],
+  "source": "generated"
+ },
+ {
+  "id": "flask-exact-3g",
+  "repo": "flask",
+  "category": "exact",
+  "query": "where is `update_template_context` defined",
+  "relevant": [
+   "src/flask/app.py"
+  ],
+  "source": "generated"
+ },
+ {
+  "id": "flask-exact-4g",
+  "repo": "flask",
+  "category": "exact",
+  "query": "where is `attach_enctype_error_multidict` defined",
+  "relevant": [
+   "src/flask/debughelpers.py"
+  ],
+  "source": "generated"
+ },
+ {
+  "id": "flask-exact-5g",
+  "repo": "flask",
+  "category": "exact",
+  "query": "where is `make_config` defined",
+  "relevant": [
+   "src/flask/sansio/app.py"
+  ],
+  "source": "generated"
+ },
+ {
+  "id": "flask-exact-6g",
+  "repo": "flask",
+  "category": "exact",
+  "query": "where is `ensure_sync` defined",
+  "relevant": [
+   "src/flask/app.py"
+  ],
+  "source": "generated"
+ },
+ {
+  "id": "flask-dependency-1",
+  "repo": "flask",
+  "category": "dependency",
+  "query": "what calls `render_template_string`",
+  "relevant": [
+   "tests/test_appctx.py",
+   "tests/test_blueprints.py",
+   "tests/test_json.py",
+   "tests/test_templating.py"
+  ],
+  "source": "generated"
+ },
+ {
+  "id": "flask-dependency-2",
+  "repo": "flask",
+  "category": "dependency",
+  "query": "what calls `from_prefixed_env`",
+  "relevant": [
+   "examples/celery/src/task_app/__init__.py",
+   "tests/test_config.py"
+  ],
+  "source": "generated"
+ },
+ {
+  "id": "flask-dependency-3",
+  "repo": "flask",
+  "category": "dependency",
+  "query": "what calls `raise_any`",
+  "relevant": [
+   "src/flask/app.py",
+   "src/flask/ctx.py"
+  ],
+  "source": "generated"
+ },
+ {
+  "id": "flask-dependency-4",
+  "repo": "flask",
+  "category": "dependency",
+  "query": "what calls `get_debug_flag`",
+  "relevant": [
+   "src/flask/app.py",
+   "src/flask/cli.py",
+   "src/flask/sansio/app.py",
+   "tests/test_helpers.py"
+  ],
+  "source": "generated"
+ },
+ {
+  "id": "flask-dependency-5",
+  "repo": "flask",
+  "category": "dependency",
+  "query": "what calls `jsonify`",
+  "relevant": [
+   "examples/javascript/js_example/views.py",
+   "tests/test_appctx.py",
+   "tests/test_basic.py",
+   "tests/test_json.py",
+   "tests/test_testing.py",
+   "tests/type_check/typing_route.py"
+  ],
+  "source": "generated"
+ },
+ {
+  "id": "flask-dependency-6",
+  "repo": "flask",
+  "category": "dependency",
+  "query": "what calls `from_environ`",
+  "relevant": [
+   "src/flask/app.py",
+   "src/flask/testing.py"
+  ],
+  "source": "generated"
+ },
+ {
+  "id": "flask-cross_file-1",
+  "repo": "flask",
+  "category": "cross_file",
+  "query": "what happens between receiving a request and calling the view function",
+  "relevant": [
+   "src/flask/app.py",
+   "src/flask/ctx.py"
+  ],
+  "source": "hand"
+ },
+ {
+  "id": "flask-cross_file-2",
+  "repo": "flask",
+  "category": "cross_file",
+  "query": "how do a blueprint's routes get added to the application",
+  "relevant": [
+   "sansio/blueprints.py",
+   "sansio/app.py",
+   "sansio/scaffold.py"
+  ],
+  "source": "hand"
+ },
+ {
+  "id": "flask-cross_file-3",
+  "repo": "flask",
+  "category": "cross_file",
+  "query": "how does `flask run` start the development server from the command line",
+  "relevant": [
+   "src/flask/cli.py",
+   "src/flask/app.py"
+  ],
+  "source": "hand"
+ },
+ {
+  "id": "flask-cross_file-4",
+  "repo": "flask",
+  "category": "cross_file",
+  "query": "how is an exception raised in a view turned into an http response",
+  "relevant": [
+   "src/flask/app.py",
+   "sansio/app.py",
+   "sansio/scaffold.py"
+  ],
+  "source": "hand"
+ },
+ {
+  "id": "flask-cross_file-5",
+  "repo": "flask",
+  "category": "cross_file",
+  "query": "how is the session loaded at the start of a request and saved at the end",
+  "relevant": [
+   "src/flask/ctx.py",
+   "src/flask/sessions.py",
+   "src/flask/app.py"
+  ],
+  "source": "hand"
+ },
+ {
+  "id": "express-conceptual-1",
+  "repo": "express",
+  "category": "conceptual",
+  "query": "set a response header",
+  "relevant": [
+   "lib/response.js"
+  ],
+  "source": "original"
+ },
+ {
+  "id": "express-conceptual-2",
+  "repo": "express",
+  "category": "conceptual",
+  "query": "redirect the user to another url",
+  "relevant": [
+   "lib/response.js"
+  ],
+  "source": "original"
+ },
+ {
+  "id": "express-conceptual-3",
+  "repo": "express",
+  "category": "conceptual",
+  "query": "parse the query string",
+  "relevant": [
+   "lib/utils.js",
+   "lib/request.js",
+   "lib/application.js"
+  ],
+  "source": "original"
+ },
+ {
+  "id": "express-conceptual-4",
+  "repo": "express",
+  "category": "conceptual",
+  "query": "send a json response",
+  "relevant": [
+   "lib/response.js"
+  ],
+  "source": "original"
+ },
+ {
+  "id": "express-conceptual-5",
+  "repo": "express",
+  "category": "conceptual",
+  "query": "render a view template",
+  "relevant": [
+   "lib/application.js",
+   "lib/view.js",
+   "lib/response.js"
+  ],
+  "source": "original"
+ },
+ {
+  "id": "express-conceptual-6",
+  "repo": "express",
+  "category": "conceptual",
+  "query": "serve static files",
+  "relevant": [
+   "lib/express.js"
+  ],
+  "source": "original"
+ },
+ {
+  "id": "express-conceptual-7",
+  "repo": "express",
+  "category": "conceptual",
+  "query": "set a cookie",
+  "relevant": [
+   "lib/response.js"
+  ],
+  "source": "original"
+ },
+ {
+  "id": "express-conceptual-8",
+  "repo": "express",
+  "category": "conceptual",
+  "query": "content negotiation accepts header",
+  "relevant": [
+   "lib/request.js",
+   "lib/response.js"
+  ],
+  "source": "original"
+ },
+ {
+  "id": "express-conceptual-9",
+  "repo": "express",
+  "category": "conceptual",
+  "query": "create an express application",
+  "relevant": [
+   "lib/express.js"
+  ],
+  "source": "original"
+ },
+ {
+  "id": "express-conceptual-10",
+  "repo": "express",
+  "category": "conceptual",
+  "query": "get the client ip address",
+  "relevant": [
+   "lib/request.js"
+  ],
+  "source": "original"
+ },
+ {
+  "id": "express-conceptual-11",
+  "repo": "express",
+  "category": "conceptual",
+  "query": "clear a cookie",
+  "relevant": [
+   "lib/response.js"
+  ],
+  "source": "original"
+ },
+ {
+  "id": "express-conceptual-12",
+  "repo": "express",
+  "category": "conceptual",
+  "query": "send a file as a download attachment",
+  "relevant": [
+   "lib/response.js"
+  ],
+  "source": "original"
+ },
+ {
+  "id": "express-conceptual-13",
+  "repo": "express",
+  "category": "conceptual",
+  "query": "respond with jsonp callback",
+  "relevant": [
+   "lib/response.js"
+  ],
+  "source": "original"
+ },
+ {
+  "id": "express-conceptual-14",
+  "repo": "express",
+  "category": "conceptual",
+  "query": "check if the request is an ajax xhr request",
+  "relevant": [
+   "lib/request.js"
+  ],
+  "source": "original"
+ },
+ {
+  "id": "express-conceptual-15",
+  "repo": "express",
+  "category": "conceptual",
+  "query": "get the request hostname",
+  "relevant": [
+   "lib/request.js"
+  ],
+  "source": "original"
+ },
+ {
+  "id": "express-conceptual-16",
+  "repo": "express",
+  "category": "conceptual",
+  "query": "mount a sub application or middleware",
+  "relevant": [
+   "lib/application.js"
+  ],
+  "source": "original"
+ },
+ {
+  "id": "express-conceptual-17",
+  "repo": "express",
+  "category": "conceptual",
+  "query": "enable or disable an application setting",
+  "relevant": [
+   "lib/application.js"
+  ],
+  "source": "original"
+ },
+ {
+  "id": "express-conceptual-18",
+  "repo": "express",
+  "category": "conceptual",
+  "query": "trust proxy configuration",
+  "relevant": [
+   "lib/utils.js",
+   "lib/request.js",
+   "lib/application.js"
+  ],
+  "source": "original"
+ },
+ {
+  "id": "express-conceptual-19",
+  "repo": "express",
+  "category": "conceptual",
+  "query": "generate an etag for the response body",
+  "relevant": [
+   "lib/utils.js",
+   "lib/response.js"
+  ],
+  "source": "original"
+ },
+ {
+  "id": "express-conceptual-20",
+  "repo": "express",
+  "category": "conceptual",
+  "query": "is the cached response still fresh",
+  "relevant": [
+   "lib/request.js"
+  ],
+  "source": "original"
+ },
+ {
+  "id": "express-conceptual-21",
+  "repo": "express",
+  "category": "conceptual",
+  "query": "set the content type of the response",
+  "relevant": [
+   "lib/response.js"
+  ],
+  "source": "original"
+ },
+ {
+  "id": "express-conceptual-22",
+  "repo": "express",
+  "category": "conceptual",
+  "query": "start the server listening on a port",
+  "relevant": [
+   "lib/application.js"
+  ],
+  "source": "original"
+ },
+ {
+  "id": "express-conceptual-23",
+  "repo": "express",
+  "category": "conceptual",
+  "query": "respond differently based on the accept header",
+  "relevant": [
+   "lib/response.js"
+  ],
+  "source": "original"
+ },
+ {
+  "id": "express-conceptual-24",
+  "repo": "express",
+  "category": "conceptual",
+  "query": "look up the view file path",
+  "relevant": [
+   "lib/view.js"
+  ],
+  "source": "original"
+ },
+ {
+  "id": "express-conceptual-25",
+  "repo": "express",
+  "category": "conceptual",
+  "query": "send an http status code",
+  "relevant": [
+   "lib/response.js"
+  ],
+  "source": "original"
+ },
+ {
+  "id": "express-exact-1g",
+  "repo": "express",
+  "category": "exact",
+  "query": "where is `contentType` defined",
+  "relevant": [
+   "lib/response.js"
+  ],
+  "source": "generated"
+ },
+ {
+  "id": "express-exact-2g",
+  "repo": "express",
+  "category": "exact",
+  "query": "where is `parseExtendedQueryString` defined",
+  "relevant": [
+   "lib/utils.js"
+  ],
+  "source": "generated"
+ },
+ {
+  "id": "express-exact-3g",
+  "repo": "express",
+  "category": "exact",
+  "query": "where is `compileQueryParser` defined",
+  "relevant": [
+   "lib/utils.js"
+  ],
+  "source": "generated"
+ },
+ {
+  "id": "express-exact-4g",
+  "repo": "express",
+  "category": "exact",
+  "query": "where is `onerror` defined",
+  "relevant": [
+   "lib/response.js"
+  ],
+  "source": "generated"
+ },
+ {
+  "id": "express-exact-5g",
+  "repo": "express",
+  "category": "exact",
+  "query": "where is `secure` defined",
+  "relevant": [
+   "lib/request.js"
+  ],
+  "source": "generated"
+ },
+ {
+  "id": "express-exact-6g",
+  "repo": "express",
+  "category": "exact",
+  "query": "where is `mounted_app` defined",
+  "relevant": [
+   "lib/application.js"
+  ],
+  "source": "generated"
+ },
+ {
+  "id": "express-dependency-1",
+  "repo": "express",
+  "category": "dependency",
+  "query": "what calls `clearCookie`",
+  "relevant": [
+   "examples/cookies/index.js",
+   "test/res.clearCookie.js"
+  ],
+  "source": "generated"
+ },
+ {
+  "id": "express-dependency-2",
+  "repo": "express",
+  "category": "dependency",
+  "query": "what calls `sendFile`",
+  "relevant": [
+   "examples/search/index.js",
+   "test/res.sendFile.js"
+  ],
+  "source": "generated"
+ },
+ {
+  "id": "express-dependency-3",
+  "repo": "express",
+  "category": "dependency",
+  "query": "what calls `enabled`",
+  "relevant": [
+   "lib/response.js",
+   "test/app.js",
+   "test/config.js"
+  ],
+  "source": "generated"
+ },
+ {
+  "id": "express-dependency-4",
+  "repo": "express",
+  "category": "dependency",
+  "query": "what calls `disable`",
+  "relevant": [
+   "examples/error-pages/index.js",
+   "test/app.render.js",
+   "test/config.js",
+   "test/req.fresh.js",
+   "test/req.stale.js",
+   "test/res.send.js",
+   "test/res.sendFile.js"
+  ],
+  "source": "generated"
+ },
+ {
+  "id": "express-dependency-5",
+  "repo": "express",
+  "category": "dependency",
+  "query": "what calls `sendStatus`",
+  "relevant": [
+   "examples/auth/index.js",
+   "test/app.routes.error.js",
+   "test/express.static.js",
+   "test/res.sendStatus.js"
+  ],
+  "source": "generated"
+ },
+ {
+  "id": "express-dependency-6",
+  "repo": "express",
+  "category": "dependency",
+  "query": "what calls `accepts`",
+  "relevant": [
+   "lib/response.js",
+   "test/req.accepts.js"
+  ],
+  "source": "generated"
+ },
+ {
+  "id": "express-cross_file-1",
+  "repo": "express",
+  "category": "cross_file",
+  "query": "how does a request get from the http server to a route handler",
+  "relevant": [
+   "lib/application.js",
+   "lib/express.js"
+  ],
+  "source": "hand"
+ },
+ {
+  "id": "express-cross_file-2",
+  "repo": "express",
+  "category": "cross_file",
+  "query": "how does res.render find and render a template",
+  "relevant": [
+   "lib/response.js",
+   "lib/application.js",
+   "lib/view.js"
+  ],
+  "source": "hand"
+ },
+ {
+  "id": "express-cross_file-3",
+  "repo": "express",
+  "category": "cross_file",
+  "query": "how are req.ip and req.protocol computed when trust proxy is set",
+  "relevant": [
+   "lib/request.js",
+   "lib/utils.js",
+   "lib/application.js"
+  ],
+  "source": "hand"
+ },
+ {
+  "id": "express-cross_file-4",
+  "repo": "express",
+  "category": "cross_file",
+  "query": "how is the app object created with its request and response prototypes",
+  "relevant": [
+   "lib/express.js",
+   "lib/request.js",
+   "lib/response.js"
+  ],
+  "source": "hand"
+ },
+ {
+  "id": "express-cross_file-5",
+  "repo": "express",
+  "category": "cross_file",
+  "query": "how does res.json use application settings to format output",
+  "relevant": [
+   "lib/response.js",
+   "lib/application.js"
+  ],
+  "source": "hand"
+ },
+ {
+  "id": "zustand-exact-1",
+  "repo": "zustand",
+  "category": "exact",
+  "query": "immer middleware",
+  "relevant": [
+   "middleware/immer.ts"
+  ],
+  "source": "original"
+ },
+ {
+  "id": "zustand-exact-2",
+  "repo": "zustand",
+  "category": "exact",
+  "query": "subscribe with selector",
+  "relevant": [
+   "middleware/subscribeWithSelector.ts"
+  ],
+  "source": "original"
+ },
+ {
+  "id": "zustand-exact-3",
+  "repo": "zustand",
+  "category": "exact",
+  "query": "use store hook in react",
+  "relevant": [
+   "src/react.ts"
+  ],
+  "source": "original"
+ },
+ {
+  "id": "zustand-conceptual-1",
+  "repo": "zustand",
+  "category": "conceptual",
+  "query": "persist store to localStorage",
+  "relevant": [
+   "middleware/persist.ts"
+  ],
+  "source": "original"
+ },
+ {
+  "id": "zustand-conceptual-2",
+  "repo": "zustand",
+  "category": "conceptual",
+  "query": "create a store",
+  "relevant": [
+   "src/vanilla.ts",
+   "src/react.ts"
+  ],
+  "source": "original"
+ },
+ {
+  "id": "zustand-conceptual-3",
+  "repo": "zustand",
+  "category": "conceptual",
+  "query": "redux devtools integration",
+  "relevant": [
+   "middleware/devtools.ts"
+  ],
+  "source": "original"
+ },
+ {
+  "id": "zustand-conceptual-4",
+  "repo": "zustand",
+  "category": "conceptual",
+  "query": "shallow equality compare",
+  "relevant": [
+   "shallow.ts"
+  ],
+  "source": "original"
+ },
+ {
+  "id": "zustand-conceptual-5",
+  "repo": "zustand",
+  "category": "conceptual",
+  "query": "combine state slices",
+  "relevant": [
+   "middleware/combine.ts"
+  ],
+  "source": "original"
+ },
+ {
+  "id": "zustand-conceptual-6",
+  "repo": "zustand",
+  "category": "conceptual",
+  "query": "redux style reducer dispatch",
+  "relevant": [
+   "middleware/redux.ts"
+  ],
+  "source": "original"
+ },
+ {
+  "id": "zustand-conceptual-7",
+  "repo": "zustand",
+  "category": "conceptual",
+  "query": "json storage serialization",
+  "relevant": [
+   "middleware/persist.ts"
+  ],
+  "source": "original"
+ },
+ {
+  "id": "zustand-conceptual-8",
+  "repo": "zustand",
+  "category": "conceptual",
+  "query": "rehydrate persisted state",
+  "relevant": [
+   "middleware/persist.ts"
+  ],
+  "source": "original"
+ },
+ {
+  "id": "zustand-conceptual-9",
+  "repo": "zustand",
+  "category": "conceptual",
+  "query": "migrate persisted state to a new version",
+  "relevant": [
+   "middleware/persist.ts"
+  ],
+  "source": "original"
+ },
+ {
+  "id": "zustand-conceptual-10",
+  "repo": "zustand",
+  "category": "conceptual",
+  "query": "set state and notify listeners",
+  "relevant": [
+   "src/vanilla.ts"
+  ],
+  "source": "original"
+ },
+ {
+  "id": "zustand-conceptual-11",
+  "repo": "zustand",
+  "category": "conceptual",
+  "query": "custom equality function for a selector",
+  "relevant": [
+   "src/traditional.ts"
+  ],
+  "source": "original"
+ },
+ {
+  "id": "zustand-conceptual-12",
+  "repo": "zustand",
+  "category": "conceptual",
+  "query": "react hook for shallow selection",
+  "relevant": [
+   "react/shallow.ts"
+  ],
+  "source": "original"
+ },
+ {
+  "id": "zustand-conceptual-13",
+  "repo": "zustand",
+  "category": "conceptual",
+  "query": "clear the persisted storage",
+  "relevant": [
+   "middleware/persist.ts"
+  ],
+  "source": "original"
+ },
+ {
+  "id": "zustand-conceptual-14",
+  "repo": "zustand",
+  "category": "conceptual",
+  "query": "name actions shown in devtools",
+  "relevant": [
+   "middleware/devtools.ts"
+  ],
+  "source": "original"
+ },
+ {
+  "id": "zustand-conceptual-15",
+  "repo": "zustand",
+  "category": "conceptual",
+  "query": "get the initial state of the store",
+  "relevant": [
+   "src/vanilla.ts"
+  ],
+  "source": "original"
+ },
+ {
+  "id": "zustand-conceptual-16",
+  "repo": "zustand",
+  "category": "conceptual",
+  "query": "store api type definitions",
+  "relevant": [
+   "src/vanilla.ts"
+  ],
+  "source": "original"
+ },
+ {
+  "id": "zustand-conceptual-17",
+  "repo": "zustand",
+  "category": "conceptual",
+  "query": "compare maps and sets shallowly",
+  "relevant": [
+   "vanilla/shallow.ts"
+  ],
+  "source": "original"
+ },
+ {
+  "id": "zustand-conceptual-18",
+  "repo": "zustand",
+  "category": "conceptual",
+  "query": "skip hydration on startup",
+  "relevant": [
+   "middleware/persist.ts"
+  ],
+  "source": "original"
+ },
+ {
+  "id": "zustand-conceptual-19",
+  "repo": "zustand",
+  "category": "conceptual",
+  "query": "persist only part of the state",
+  "relevant": [
+   "middleware/persist.ts"
+  ],
+  "source": "original"
+ },
+ {
+  "id": "zustand-conceptual-20",
+  "repo": "zustand",
+  "category": "conceptual",
+  "query": "use sync external store in react",
+  "relevant": [
+   "src/react.ts",
+   "src/traditional.ts"
+  ],
+  "source": "original"
+ },
+ {
+  "id": "zustand-conceptual-21",
+  "repo": "zustand",
+  "category": "conceptual",
+  "query": "middleware mutator types",
+  "relevant": [
+   "src/vanilla.ts",
+   "src/middleware"
+  ],
+  "source": "original"
+ },
+ {
+  "id": "zustand-conceptual-22",
+  "repo": "zustand",
+  "category": "conceptual",
+  "query": "connect to the devtools extension",
+  "relevant": [
+   "middleware/devtools.ts"
+  ],
+  "source": "original"
+ },
+ {
+  "id": "zustand-exact-1g",
+  "repo": "zustand",
+  "category": "exact",
+  "query": "where is `isPromiseLike` defined",
+  "relevant": [
+   "src/middleware/persist.ts"
+  ],
+  "source": "generated"
+ },
+ {
+  "id": "zustand-exact-2g",
+  "repo": "zustand",
+  "category": "exact",
+  "query": "where is `getTrackedConnectionState` defined",
+  "relevant": [
+   "src/middleware/devtools.ts"
+  ],
+  "source": "generated"
+ },
+ {
+  "id": "zustand-exact-3g",
+  "repo": "zustand",
+  "category": "exact",
+  "query": "where is `createStoreImpl` defined",
+  "relevant": [
+   "src/vanilla.ts"
+  ],
+  "source": "generated"
+ },
+ {
+  "id": "zustand-exact-4g",
+  "repo": "zustand",
+  "category": "exact",
+  "query": "where is `getState` defined",
+  "relevant": [
+   "src/vanilla.ts"
+  ],
+  "source": "generated"
+ },
+ {
+  "id": "zustand-exact-5g",
+  "repo": "zustand",
+  "category": "exact",
+  "query": "where is `subscribeWithSelectorImpl` defined",
+  "relevant": [
+   "src/middleware/subscribeWithSelector.ts"
+  ],
+  "source": "generated"
+ },
+ {
+  "id": "zustand-exact-6g",
+  "repo": "zustand",
+  "category": "exact",
+  "query": "where is `isIterable` defined",
+  "relevant": [
+   "src/vanilla/shallow.ts"
+  ],
+  "source": "generated"
+ },
+ {
+  "id": "zustand-dependency-1",
+  "repo": "zustand",
+  "category": "dependency",
+  "query": "what calls `createJSONStorage`",
+  "relevant": [
+   "tests/persistAsync.test.tsx",
+   "tests/persistPromiseLike.test.ts",
+   "tests/persistSync.test.tsx"
+  ],
+  "source": "generated"
+ },
+ {
+  "id": "zustand-dependency-2",
+  "repo": "zustand",
+  "category": "dependency",
+  "query": "what calls `onFinishHydration`",
+  "relevant": [
+   "tests/persistAsync.test.tsx",
+   "tests/persistSync.test.tsx"
+  ],
+  "source": "generated"
+ },
+ {
+  "id": "zustand-dependency-3",
+  "repo": "zustand",
+  "category": "dependency",
+  "query": "what calls `shallow`",
+  "relevant": [
+   "src/react/shallow.ts",
+   "tests/vanilla/shallow.test.tsx"
+  ],
+  "source": "generated"
+ },
+ {
+  "id": "zustand-dependency-4",
+  "repo": "zustand",
+  "category": "dependency",
+  "query": "what calls `subscribe`",
+  "relevant": [
+   "src/middleware/devtools.ts",
+   "tests/basic.test.tsx",
+   "tests/middlewareTypes.test.tsx",
+   "tests/persistAsync.test.tsx",
+   "tests/subscribe.test.tsx",
+   "tests/vanilla/basic.test.ts",
+   "tests/vanilla/subscribe.test.tsx"
+  ],
+  "source": "generated"
+ },
+ {
+  "id": "zustand-dependency-5",
+  "repo": "zustand",
+  "category": "dependency",
+  "query": "what calls `rehydrate`",
+  "relevant": [
+   "tests/persistAsync.test.tsx",
+   "tests/persistPromiseLike.test.ts",
+   "tests/persistSync.test.tsx"
+  ],
+  "source": "generated"
+ },
+ {
+  "id": "zustand-dependency-6",
+  "repo": "zustand",
+  "category": "dependency",
+  "query": "what calls `clearStorage`",
+  "relevant": [
+   "tests/persistAsync.test.tsx",
+   "tests/persistSync.test.tsx"
+  ],
+  "source": "generated"
+ },
+ {
+  "id": "zustand-cross_file-1",
+  "repo": "zustand",
+  "category": "cross_file",
+  "query": "how does the react hook subscribe to store updates",
+  "relevant": [
+   "src/react.ts",
+   "src/vanilla.ts"
+  ],
+  "source": "hand"
+ },
+ {
+  "id": "zustand-cross_file-2",
+  "repo": "zustand",
+  "category": "cross_file",
+  "query": "how does persist rehydrate saved state into the store",
+  "relevant": [
+   "middleware/persist.ts",
+   "src/vanilla.ts"
+  ],
+  "source": "hand"
+ },
+ {
+  "id": "zustand-cross_file-3",
+  "repo": "zustand",
+  "category": "cross_file",
+  "query": "how do middlewares wrap the store's set and get functions",
+  "relevant": [
+   "middleware/devtools.ts",
+   "middleware/immer.ts",
+   "middleware/combine.ts",
+   "src/vanilla.ts"
+  ],
+  "source": "hand"
+ },
+ {
+  "id": "zustand-cross_file-4",
+  "repo": "zustand",
+  "category": "cross_file",
+  "query": "how does useShallow compare the selected state between renders",
+  "relevant": [
+   "react/shallow.ts",
+   "vanilla/shallow.ts"
+  ],
+  "source": "hand"
+ },
+ {
+  "id": "zustand-cross_file-5",
+  "repo": "zustand",
+  "category": "cross_file",
+  "query": "how are devtools actions dispatched back into the store",
+  "relevant": [
+   "middleware/devtools.ts",
+   "middleware/redux.ts"
+  ],
+  "source": "hand"
+ },
+ {
+  "id": "gson-conceptual-1",
+  "repo": "gson",
+  "category": "conceptual",
+  "query": "convert object to json string",
+  "relevant": [
+   "com/google/gson/Gson.java"
+  ],
+  "source": "original"
+ },
+ {
+  "id": "gson-conceptual-2",
+  "repo": "gson",
+  "category": "conceptual",
+  "query": "parse json string into object",
+  "relevant": [
+   "com/google/gson/Gson.java"
+  ],
+  "source": "original"
+ },
+ {
+  "id": "gson-conceptual-3",
+  "repo": "gson",
+  "category": "conceptual",
+  "query": "register a custom type adapter",
+  "relevant": [
+   "com/google/gson/GsonBuilder.java"
+  ],
+  "source": "original"
+ },
+ {
+  "id": "gson-conceptual-4",
+  "repo": "gson",
+  "category": "conceptual",
+  "query": "pretty print json output",
+  "relevant": [
+   "GsonBuilder.java",
+   "FormattingStyle.java"
+  ],
+  "source": "original"
+ },
+ {
+  "id": "gson-conceptual-5",
+  "repo": "gson",
+  "category": "conceptual",
+  "query": "streaming json token reader",
+  "relevant": [
+   "stream/JsonReader.java"
+  ],
+  "source": "original"
+ },
+ {
+  "id": "gson-conceptual-6",
+  "repo": "gson",
+  "category": "conceptual",
+  "query": "serialize null values",
+  "relevant": [
+   "GsonBuilder.java"
+  ],
+  "source": "original"
+ },
+ {
+  "id": "gson-conceptual-7",
+  "repo": "gson",
+  "category": "conceptual",
+  "query": "field naming policy snake case",
+  "relevant": [
+   "FieldNamingPolicy.java"
+  ],
+  "source": "original"
+ },
+ {
+  "id": "gson-conceptual-8",
+  "repo": "gson",
+  "category": "conceptual",
+  "query": "exclude fields from serialization",
+  "relevant": [
+   "Excluder.java",
+   "ExclusionStrategy.java",
+   "Expose.java",
+   "GsonBuilder.java"
+  ],
+  "source": "original"
+ },
+ {
+  "id": "gson-conceptual-9",
+  "repo": "gson",
+  "category": "conceptual",
+  "query": "lenient json parsing",
+  "relevant": [
+   "JsonReader.java",
+   "Strictness.java"
+  ],
+  "source": "original"
+ },
+ {
+  "id": "gson-conceptual-10",
+  "repo": "gson",
+  "category": "conceptual",
+  "query": "date serialization format",
+  "relevant": [
+   "DefaultDateTypeAdapter.java",
+   "DateTypeAdapter.java",
+   "GsonBuilder.java"
+  ],
+  "source": "original"
+ },
+ {
+  "id": "gson-conceptual-11",
+  "repo": "gson",
+  "category": "conceptual",
+  "query": "write json to an output stream",
+  "relevant": [
+   "stream/JsonWriter.java"
+  ],
+  "source": "original"
+ },
+ {
+  "id": "gson-conceptual-12",
+  "repo": "gson",
+  "category": "conceptual",
+  "query": "get a property from a json object",
+  "relevant": [
+   "JsonObject.java"
+  ],
+  "source": "original"
+ },
+ {
+  "id": "gson-conceptual-13",
+  "repo": "gson",
+  "category": "conceptual",
+  "query": "add an element to a json array",
+  "relevant": [
+   "JsonArray.java"
+  ],
+  "source": "original"
+ },
+ {
+  "id": "gson-conceptual-14",
+  "repo": "gson",
+  "category": "conceptual",
+  "query": "capture a generic type with a type token",
+  "relevant": [
+   "reflect/TypeToken.java"
+  ],
+  "source": "original"
+ },
+ {
+  "id": "gson-conceptual-15",
+  "repo": "gson",
+  "category": "conceptual",
+  "query": "annotation to rename a serialized field",
+  "relevant": [
+   "SerializedName.java"
+  ],
+  "source": "original"
+ },
+ {
+  "id": "gson-conceptual-16",
+  "repo": "gson",
+  "category": "conceptual",
+  "query": "version since and until annotations",
+  "relevant": [
+   "Since.java",
+   "Until.java",
+   "Excluder.java"
+  ],
+  "source": "original"
+ },
+ {
+  "id": "gson-conceptual-17",
+  "repo": "gson",
+  "category": "conceptual",
+  "query": "create instances of classes without a no args constructor",
+  "relevant": [
+   "InstanceCreator.java",
+   "ConstructorConstructor.java",
+   "UnsafeAllocator.java"
+  ],
+  "source": "original"
+ },
+ {
+  "id": "gson-conceptual-18",
+  "repo": "gson",
+  "category": "conceptual",
+  "query": "bind object fields using reflection",
+  "relevant": [
+   "ReflectiveTypeAdapterFactory.java"
+  ],
+  "source": "original"
+ },
+ {
+  "id": "gson-conceptual-19",
+  "repo": "gson",
+  "category": "conceptual",
+  "query": "serialize enum constants",
+  "relevant": [
+   "EnumTypeAdapter.java",
+   "TypeAdapters.java"
+  ],
+  "source": "original"
+ },
+ {
+  "id": "gson-conceptual-20",
+  "repo": "gson",
+  "category": "conceptual",
+  "query": "policy for parsing json numbers",
+  "relevant": [
+   "ToNumberPolicy.java",
+   "ToNumberStrategy.java"
+  ],
+  "source": "original"
+ },
+ {
+  "id": "gson-conceptual-21",
+  "repo": "gson",
+  "category": "conceptual",
+  "query": "deserialize a collection",
+  "relevant": [
+   "CollectionTypeAdapterFactory.java"
+  ],
+  "source": "original"
+ },
+ {
+  "id": "gson-conceptual-22",
+  "repo": "gson",
+  "category": "conceptual",
+  "query": "serialize maps with complex keys",
+  "relevant": [
+   "MapTypeAdapterFactory.java",
+   "GsonBuilder.java"
+  ],
+  "source": "original"
+ },
+ {
+  "id": "gson-conceptual-23",
+  "repo": "gson",
+  "category": "conceptual",
+  "query": "json element tree types",
+  "relevant": [
+   "JsonElement.java"
+  ],
+  "source": "original"
+ },
+ {
+  "id": "gson-conceptual-24",
+  "repo": "gson",
+  "category": "conceptual",
+  "query": "parse json into a tree",
+  "relevant": [
+   "JsonParser.java"
+  ],
+  "source": "original"
+ },
+ {
+  "id": "gson-conceptual-25",
+  "repo": "gson",
+  "category": "conceptual",
+  "query": "disable html escaping",
+  "relevant": [
+   "GsonBuilder.java",
+   "JsonWriter.java"
+  ],
+  "source": "original"
+ },
+ {
+  "id": "gson-exact-1g",
+  "repo": "gson",
+  "category": "exact",
+  "query": "where is `getActualTypeArguments` defined",
+  "relevant": [
+   "gson/src/main/java/com/google/gson/internal/GsonTypes.java"
+  ],
+  "source": "generated"
+ },
+ {
+  "id": "gson-exact-2g",
+  "repo": "gson",
+  "category": "exact",
+  "query": "where is `isIntegral` defined",
+  "relevant": [
+   "gson/src/main/java/com/google/gson/JsonPrimitive.java"
+  ],
+  "source": "generated"
+ },
+ {
+  "id": "gson-exact-3g",
+  "repo": "gson",
+  "category": "exact",
+  "query": "where is `floatValue` defined",
+  "relevant": [
+   "gson/src/main/java/com/google/gson/internal/LazilyParsedNumber.java"
+  ],
+  "source": "generated"
+ },
+ {
+  "id": "gson-exact-4g",
+  "repo": "gson",
+  "category": "exact",
+  "query": "where is `TypeAdapterRuntimeTypeWrapper` defined",
+  "relevant": [
+   "gson/src/main/java/com/google/gson/internal/bind/TypeAdapterRuntimeTypeWrapper.java"
+  ],
+  "source": "generated"
+ },
+ {
+  "id": "gson-exact-5g",
+  "repo": "gson",
+  "category": "exact",
+  "query": "where is `setFieldNamingPolicy` defined",
+  "relevant": [
+   "gson/src/main/java/com/google/gson/GsonBuilder.java"
+  ],
+  "source": "generated"
+ },
+ {
+  "id": "gson-exact-6g",
+  "repo": "gson",
+  "category": "exact",
+  "query": "where is `addDateTypeAdapters` defined",
+  "relevant": [
+   "gson/src/main/java/com/google/gson/GsonBuilder.java"
+  ],
+  "source": "generated"
+ },
+ {
+  "id": "gson-dependency-1",
+  "repo": "gson",
+  "category": "dependency",
+  "query": "what calls `getGenericComponentType`",
+  "relevant": [
+   "gson/src/main/java/com/google/gson/reflect/TypeToken.java",
+   "gson/src/test/java/com/google/gson/GenericArrayTypeTest.java"
+  ],
+  "source": "generated"
+ },
+ {
+  "id": "gson-dependency-2",
+  "repo": "gson",
+  "category": "dependency",
+  "query": "what calls `subtypeOf`",
+  "relevant": [
+   "gson/src/test/java/com/google/gson/internal/GsonTypesTest.java",
+   "gson/src/test/java/com/google/gson/internal/bind/RecursiveTypesResolveTest.java"
+  ],
+  "source": "generated"
+ },
+ {
+  "id": "gson-dependency-3",
+  "repo": "gson",
+  "category": "dependency",
+  "query": "what calls `withVersion`",
+  "relevant": [
+   "gson/src/main/java/com/google/gson/GsonBuilder.java",
+   "gson/src/test/java/com/google/gson/VersionExclusionStrategyTest.java"
+  ],
+  "source": "generated"
+ },
+ {
+  "id": "gson-dependency-4",
+  "repo": "gson",
+  "category": "dependency",
+  "query": "what calls `JsonTreeWriter`",
+  "relevant": [
+   "gson/src/main/java/com/google/gson/Gson.java",
+   "gson/src/main/java/com/google/gson/TypeAdapter.java",
+   "gson/src/test/java/com/google/gson/internal/bind/JsonTreeWriterTest.java"
+  ],
+  "source": "generated"
+ },
+ {
+  "id": "gson-dependency-5",
+  "repo": "gson",
+  "category": "dependency",
+  "query": "what calls `addDeserializationExclusionStrategy`",
+  "relevant": [
+   "gson/src/test/java/com/google/gson/functional/ExclusionStrategyFunctionalTest.java",
+   "gson/src/test/java/com/google/gson/functional/JsonAdapterAnnotationOnFieldsTest.java",
+   "gson/src/test/java/com/google/gson/functional/ObjectTest.java"
+  ],
+  "source": "generated"
+ },
+ {
+  "id": "gson-dependency-6",
+  "repo": "gson",
+  "category": "dependency",
+  "query": "what calls `isJsonArray`",
+  "relevant": [
+   "gson/src/main/java/com/google/gson/internal/bind/JsonElementTypeAdapter.java",
+   "gson/src/main/java/com/google/gson/internal/bind/MapTypeAdapterFactory.java",
+   "gson/src/test/java/com/google/gson/JsonParserTest.java",
+   "proto/src/main/java/com/google/gson/protobuf/ProtoTypeAdapter.java",
+   "proto/src/test/java/com/google/gson/protobuf/functional/LegacyProtoTypeAdapterFactoryTest.java"
+  ],
+  "source": "generated"
+ },
+ {
+  "id": "gson-cross_file-1",
+  "repo": "gson",
+  "category": "cross_file",
+  "query": "how does toJson find the adapter for a type and write the output",
+  "relevant": [
+   "com/google/gson/Gson.java",
+   "ReflectiveTypeAdapterFactory.java",
+   "stream/JsonWriter.java"
+  ],
+  "source": "hand"
+ },
+ {
+  "id": "gson-cross_file-2",
+  "repo": "gson",
+  "category": "cross_file",
+  "query": "how does fromJson read json tokens into the fields of an object",
+  "relevant": [
+   "com/google/gson/Gson.java",
+   "ReflectiveTypeAdapterFactory.java",
+   "stream/JsonReader.java"
+  ],
+  "source": "hand"
+ },
+ {
+  "id": "gson-cross_file-3",
+  "repo": "gson",
+  "category": "cross_file",
+  "query": "how are GsonBuilder settings passed into a Gson instance",
+  "relevant": [
+   "GsonBuilder.java",
+   "com/google/gson/Gson.java"
+  ],
+  "source": "hand"
+ },
+ {
+  "id": "gson-cross_file-4",
+  "repo": "gson",
+  "category": "cross_file",
+  "query": "how does the excluder decide whether to skip a field",
+  "relevant": [
+   "Excluder.java",
+   "ReflectiveTypeAdapterFactory.java"
+  ],
+  "source": "hand"
+ },
+ {
+  "id": "gson-cross_file-5",
+  "repo": "gson",
+  "category": "cross_file",
+  "query": "how are collection instances created during deserialization",
+  "relevant": [
+   "CollectionTypeAdapterFactory.java",
+   "ConstructorConstructor.java"
+  ],
+  "source": "hand"
+ }
+]

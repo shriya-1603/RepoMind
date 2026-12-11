@@ -1,0 +1,666 @@
+[
+ {
+  "id": "click-conceptual-1",
+  "repo": "click",
+  "category": "conceptual",
+  "query": "define a command line option with a default value",
+  "relevant": [
+   "src/click/decorators.py",
+   "src/click/core.py"
+  ],
+  "source": "hand"
+ },
+ {
+  "id": "click-conceptual-2",
+  "repo": "click",
+  "category": "conceptual",
+  "query": "prompt the user for input",
+  "relevant": [
+   "src/click/termui.py"
+  ],
+  "source": "hand"
+ },
+ {
+  "id": "click-conceptual-3",
+  "repo": "click",
+  "category": "conceptual",
+  "query": "validate an integer argument within a range",
+  "relevant": [
+   "src/click/types.py"
+  ],
+  "source": "hand"
+ },
+ {
+  "id": "click-conceptual-4",
+  "repo": "click",
+  "category": "conceptual",
+  "query": "test a command by invoking it in isolation",
+  "relevant": [
+   "src/click/testing.py"
+  ],
+  "source": "hand"
+ },
+ {
+  "id": "click-conceptual-5",
+  "repo": "click",
+  "category": "conceptual",
+  "query": "generate shell completion for bash and zsh",
+  "relevant": [
+   "src/click/shell_completion.py"
+  ],
+  "source": "hand"
+ },
+ {
+  "id": "click-cross_file-1",
+  "repo": "click",
+  "category": "cross_file",
+  "query": "how does a decorated function become a command with its options",
+  "relevant": [
+   "src/click/decorators.py",
+   "src/click/core.py"
+  ],
+  "source": "hand"
+ },
+ {
+  "id": "click-cross_file-2",
+  "repo": "click",
+  "category": "cross_file",
+  "query": "how are option values converted to python types when a command runs",
+  "relevant": [
+   "src/click/core.py",
+   "src/click/types.py"
+  ],
+  "source": "hand"
+ },
+ {
+  "id": "click-cross_file-3",
+  "repo": "click",
+  "category": "cross_file",
+  "query": "how is help text formatted and printed",
+  "relevant": [
+   "src/click/core.py",
+   "src/click/formatting.py"
+  ],
+  "source": "hand"
+ },
+ {
+  "id": "click-cross_file-4",
+  "repo": "click",
+  "category": "cross_file",
+  "query": "how are usage errors shown to the user before exiting",
+  "relevant": [
+   "src/click/exceptions.py",
+   "src/click/core.py"
+  ],
+  "source": "hand"
+ },
+ {
+  "id": "click-cross_file-5",
+  "repo": "click",
+  "category": "cross_file",
+  "query": "how does the current context reach a command callback",
+  "relevant": [
+   "src/click/globals.py",
+   "src/click/core.py",
+   "src/click/decorators.py"
+  ],
+  "source": "hand"
+ },
+ {
+  "id": "click-exact-1",
+  "repo": "click",
+  "category": "exact",
+  "query": "where is `format_usage` defined",
+  "relevant": [
+   "src/click/core.py"
+  ],
+  "source": "generated"
+ },
+ {
+  "id": "click-exact-2",
+  "repo": "click",
+  "category": "exact",
+  "query": "where is `push_context` defined",
+  "relevant": [
+   "src/click/globals.py"
+  ],
+  "source": "generated"
+ },
+ {
+  "id": "click-exact-3",
+  "repo": "click",
+  "category": "exact",
+  "query": "where is `ensure_object` defined",
+  "relevant": [
+   "src/click/core.py"
+  ],
+  "source": "generated"
+ },
+ {
+  "id": "click-exact-4",
+  "repo": "click",
+  "category": "exact",
+  "query": "where is `make_pass_decorator` defined",
+  "relevant": [
+   "src/click/decorators.py"
+  ],
+  "source": "generated"
+ },
+ {
+  "id": "click-exact-5",
+  "repo": "click",
+  "category": "exact",
+  "query": "where is `resolve_color_default` defined",
+  "relevant": [
+   "src/click/globals.py"
+  ],
+  "source": "generated"
+ },
+ {
+  "id": "click-dependency-1",
+  "repo": "click",
+  "category": "dependency",
+  "query": "what calls `normalize`",
+  "relevant": [
+   "tests/test_arguments.py",
+   "tests/test_options.py"
+  ],
+  "source": "generated"
+ },
+ {
+  "id": "click-dependency-2",
+  "repo": "click",
+  "category": "dependency",
+  "query": "what calls `add_command`",
+  "relevant": [
+   "examples/completion/completion.py",
+   "tests/test_commands.py"
+  ],
+  "source": "generated"
+ },
+ {
+  "id": "click-dependency-3",
+  "repo": "click",
+  "category": "dependency",
+  "query": "what calls `password_option`",
+  "relevant": [
+   "examples/repo/repo.py",
+   "tests/typing/typing_password_option.py"
+  ],
+  "source": "generated"
+ },
+ {
+  "id": "click-dependency-4",
+  "repo": "click",
+  "category": "dependency",
+  "query": "what calls `write_dl`",
+  "relevant": [
+   "src/click/core.py",
+   "tests/test_formatting.py"
+  ],
+  "source": "generated"
+ },
+ {
+  "id": "click-dependency-5",
+  "repo": "click",
+  "category": "dependency",
+  "query": "what calls `format_filename`",
+  "relevant": [
+   "examples/complex/complex/commands/cmd_init.py",
+   "src/click/exceptions.py",
+   "src/click/types.py",
+   "tests/test_utils/test_format_filename.py"
+  ],
+  "source": "generated"
+ },
+ {
+  "id": "javapoet-conceptual-1",
+  "repo": "javapoet",
+  "category": "conceptual",
+  "query": "write a generated java file to disk",
+  "relevant": [
+   "JavaFile.java"
+  ],
+  "source": "hand"
+ },
+ {
+  "id": "javapoet-conceptual-2",
+  "repo": "javapoet",
+  "category": "conceptual",
+  "query": "build a method with parameters and a return type",
+  "relevant": [
+   "MethodSpec.java"
+  ],
+  "source": "hand"
+ },
+ {
+  "id": "javapoet-conceptual-3",
+  "repo": "javapoet",
+  "category": "conceptual",
+  "query": "represent a generic type with type arguments",
+  "relevant": [
+   "ParameterizedTypeName.java"
+  ],
+  "source": "hand"
+ },
+ {
+  "id": "javapoet-conceptual-4",
+  "repo": "javapoet",
+  "category": "conceptual",
+  "query": "avoid name clashes for generated variable names",
+  "relevant": [
+   "NameAllocator.java"
+  ],
+  "source": "hand"
+ },
+ {
+  "id": "javapoet-conceptual-5",
+  "repo": "javapoet",
+  "category": "conceptual",
+  "query": "add an annotation with members",
+  "relevant": [
+   "AnnotationSpec.java"
+  ],
+  "source": "hand"
+ },
+ {
+  "id": "javapoet-cross_file-1",
+  "repo": "javapoet",
+  "category": "cross_file",
+  "query": "how is a type spec turned into java source text",
+  "relevant": [
+   "TypeSpec.java",
+   "CodeWriter.java"
+  ],
+  "source": "hand"
+ },
+ {
+  "id": "javapoet-cross_file-2",
+  "repo": "javapoet",
+  "category": "cross_file",
+  "query": "how are imports collected and emitted for a java file",
+  "relevant": [
+   "JavaFile.java",
+   "CodeWriter.java",
+   "ClassName.java"
+  ],
+  "source": "hand"
+ },
+ {
+  "id": "javapoet-cross_file-3",
+  "repo": "javapoet",
+  "category": "cross_file",
+  "query": "how are $T and $S placeholders in code blocks formatted",
+  "relevant": [
+   "CodeBlock.java",
+   "CodeWriter.java"
+  ],
+  "source": "hand"
+ },
+ {
+  "id": "javapoet-cross_file-4",
+  "repo": "javapoet",
+  "category": "cross_file",
+  "query": "how are long lines wrapped in generated code",
+  "relevant": [
+   "LineWrapper.java",
+   "CodeWriter.java"
+  ],
+  "source": "hand"
+ },
+ {
+  "id": "javapoet-cross_file-5",
+  "repo": "javapoet",
+  "category": "cross_file",
+  "query": "how is a TypeMirror converted to a TypeName",
+  "relevant": [
+   "TypeName.java",
+   "ParameterizedTypeName.java",
+   "ArrayTypeName.java"
+  ],
+  "source": "hand"
+ },
+ {
+  "id": "javapoet-exact-1",
+  "repo": "javapoet",
+  "category": "exact",
+  "query": "where is `stackClassName` defined",
+  "relevant": [
+   "src/main/java/com/squareup/javapoet/CodeWriter.java"
+  ],
+  "source": "generated"
+ },
+ {
+  "id": "javapoet-exact-2",
+  "repo": "javapoet",
+  "category": "exact",
+  "query": "where is `visitPackage` defined",
+  "relevant": [
+   "src/main/java/com/squareup/javapoet/ClassName.java"
+  ],
+  "source": "generated"
+ },
+ {
+  "id": "javapoet-exact-3",
+  "repo": "javapoet",
+  "category": "exact",
+  "query": "where is `emitJavadoc` defined",
+  "relevant": [
+   "src/main/java/com/squareup/javapoet/CodeWriter.java"
+  ],
+  "source": "generated"
+ },
+ {
+  "id": "javapoet-exact-4",
+  "repo": "javapoet",
+  "category": "exact",
+  "query": "where is `stringLiteralWithDoubleQuotes` defined",
+  "relevant": [
+   "src/main/java/com/squareup/javapoet/Util.java"
+  ],
+  "source": "generated"
+ },
+ {
+  "id": "javapoet-exact-5",
+  "repo": "javapoet",
+  "category": "exact",
+  "query": "where is `AnnotationSpec` defined",
+  "relevant": [
+   "src/main/java/com/squareup/javapoet/AnnotationSpec.java"
+  ],
+  "source": "generated"
+ },
+ {
+  "id": "javapoet-dependency-1",
+  "repo": "javapoet",
+  "category": "dependency",
+  "query": "what calls `immutableList`",
+  "relevant": [
+   "src/main/java/com/squareup/javapoet/CodeBlock.java",
+   "src/main/java/com/squareup/javapoet/FieldSpec.java",
+   "src/main/java/com/squareup/javapoet/MethodSpec.java",
+   "src/main/java/com/squareup/javapoet/ParameterSpec.java",
+   "src/main/java/com/squareup/javapoet/ParameterizedTypeName.java",
+   "src/main/java/com/squareup/javapoet/TypeName.java",
+   "src/main/java/com/squareup/javapoet/TypeSpec.java",
+   "src/main/java/com/squareup/javapoet/WildcardTypeName.java"
+  ],
+  "source": "generated"
+ },
+ {
+  "id": "javapoet-dependency-2",
+  "repo": "javapoet",
+  "category": "dependency",
+  "query": "what calls `packageName`",
+  "relevant": [
+   "src/main/java/com/squareup/javapoet/CodeWriter.java",
+   "src/main/java/com/squareup/javapoet/JavaFile.java",
+   "src/test/java/ClassNameNoPackageTest.java",
+   "src/test/java/com/squareup/javapoet/ClassNameTest.java"
+  ],
+  "source": "generated"
+ },
+ {
+  "id": "javapoet-dependency-3",
+  "repo": "javapoet",
+  "category": "dependency",
+  "query": "what calls `addFileComment`",
+  "relevant": [
+   "src/test/java/com/squareup/javapoet/FileReadingTest.java",
+   "src/test/java/com/squareup/javapoet/FileWritingTest.java",
+   "src/test/java/com/squareup/javapoet/JavaFileTest.java"
+  ],
+  "source": "generated"
+ },
+ {
+  "id": "javapoet-dependency-4",
+  "repo": "javapoet",
+  "category": "dependency",
+  "query": "what calls `zeroWidthSpace`",
+  "relevant": [
+   "src/main/java/com/squareup/javapoet/CodeWriter.java",
+   "src/test/java/com/squareup/javapoet/LineWrapperTest.java"
+  ],
+  "source": "generated"
+ },
+ {
+  "id": "javapoet-dependency-5",
+  "repo": "javapoet",
+  "category": "dependency",
+  "query": "what calls `addType`",
+  "relevant": [
+   "src/test/java/com/squareup/javapoet/JavaFileTest.java",
+   "src/test/java/com/squareup/javapoet/TypeSpecTest.java"
+  ],
+  "source": "generated"
+ },
+ {
+  "id": "axios-conceptual-1",
+  "repo": "axios",
+  "category": "conceptual",
+  "query": "set the base url for all requests",
+  "relevant": [
+   "lib/core/buildFullPath.js",
+   "lib/helpers/combineURLs.js"
+  ],
+  "source": "hand"
+ },
+ {
+  "id": "axios-conceptual-2",
+  "repo": "axios",
+  "category": "conceptual",
+  "query": "abort a request with an AbortController signal",
+  "relevant": [
+   "lib/cancel/",
+   "lib/helpers/composeSignals.js",
+   "lib/adapters/"
+  ],
+  "source": "hand"
+ },
+ {
+  "id": "axios-conceptual-3",
+  "repo": "axios",
+  "category": "conceptual",
+  "query": "parse raw response headers into an object",
+  "relevant": [
+   "lib/helpers/parseHeaders.js",
+   "lib/core/AxiosHeaders.js"
+  ],
+  "source": "hand"
+ },
+ {
+  "id": "axios-conceptual-4",
+  "repo": "axios",
+  "category": "conceptual",
+  "query": "limit the upload and download speed",
+  "relevant": [
+   "lib/adapters/http.js",
+   "lib/helpers/throttle.js",
+   "lib/helpers/AxiosTransformStream.js"
+  ],
+  "source": "hand"
+ },
+ {
+  "id": "axios-conceptual-5",
+  "repo": "axios",
+  "category": "conceptual",
+  "query": "check whether a value is an axios error",
+  "relevant": [
+   "lib/helpers/isAxiosError.js",
+   "lib/core/AxiosError.js"
+  ],
+  "source": "hand"
+ },
+ {
+  "id": "axios-cross_file-1",
+  "repo": "axios",
+  "category": "cross_file",
+  "query": "how does a request pass through interceptors to the adapter",
+  "relevant": [
+   "lib/core/Axios.js",
+   "lib/core/dispatchRequest.js",
+   "lib/core/InterceptorManager.js"
+  ],
+  "source": "hand"
+ },
+ {
+  "id": "axios-cross_file-2",
+  "repo": "axios",
+  "category": "cross_file",
+  "query": "how is the adapter chosen for the browser versus node",
+  "relevant": [
+   "lib/adapters/adapters.js",
+   "lib/defaults/index.js"
+  ],
+  "source": "hand"
+ },
+ {
+  "id": "axios-cross_file-3",
+  "repo": "axios",
+  "category": "cross_file",
+  "query": "how does a failed status code become a rejected promise",
+  "relevant": [
+   "lib/core/settle.js",
+   "lib/core/AxiosError.js"
+  ],
+  "source": "hand"
+ },
+ {
+  "id": "axios-cross_file-4",
+  "repo": "axios",
+  "category": "cross_file",
+  "query": "how is a request config merged with the defaults",
+  "relevant": [
+   "lib/core/mergeConfig.js",
+   "lib/core/Axios.js",
+   "lib/defaults/index.js"
+  ],
+  "source": "hand"
+ },
+ {
+  "id": "axios-cross_file-5",
+  "repo": "axios",
+  "category": "cross_file",
+  "query": "how is form data serialized for a post request",
+  "relevant": [
+   "lib/helpers/toFormData.js",
+   "lib/defaults/index.js"
+  ],
+  "source": "hand"
+ },
+ {
+  "id": "axios-exact-1",
+  "repo": "axios",
+  "category": "exact",
+  "query": "where is `handleAbort` defined",
+  "relevant": [
+   "lib/adapters/xhr.js"
+  ],
+  "source": "generated"
+ },
+ {
+  "id": "axios-exact-2",
+  "repo": "axios",
+  "category": "exact",
+  "query": "where is `hexValue` defined",
+  "relevant": [
+   "lib/helpers/estimateDataURLDecodedBytes.js"
+  ],
+  "source": "generated"
+ },
+ {
+  "id": "axios-exact-3",
+  "repo": "axios",
+  "category": "exact",
+  "query": "where is `kindOfTest` defined",
+  "relevant": [
+   "lib/utils.js"
+  ],
+  "source": "generated"
+ },
+ {
+  "id": "axios-exact-4",
+  "repo": "axios",
+  "category": "exact",
+  "query": "where is `aggregateErrorMessage` defined",
+  "relevant": [
+   "lib/core/AxiosError.js"
+  ],
+  "source": "generated"
+ },
+ {
+  "id": "axios-exact-5",
+  "repo": "axios",
+  "category": "exact",
+  "query": "where is `generateString` defined",
+  "relevant": [
+   "lib/platform/node/index.js"
+  ],
+  "source": "generated"
+ },
+ {
+  "id": "axios-dependency-1",
+  "repo": "axios",
+  "category": "dependency",
+  "query": "what calls `onabort`",
+  "relevant": [
+   "tests/browser/cancel.browser.test.js",
+   "tests/browser/interceptors.browser.test.js",
+   "tests/browser/requests.browser.test.js",
+   "tests/browser/xsrfCookieStore.browser.test.js",
+   "tests/unit/adapters/xhr.test.js"
+  ],
+  "source": "generated"
+ },
+ {
+  "id": "axios-dependency-2",
+  "repo": "axios",
+  "category": "dependency",
+  "query": "what calls `filter`",
+  "relevant": [
+   "gulpfile.js",
+   "lib/core/AxiosError.js",
+   "lib/helpers/composeSignals.js",
+   "lib/utils.js",
+   "tests/browser/progress.browser.test.js",
+   "tests/smoke/cjs/tests/responseTimeout.smoke.test.cjs",
+   "tests/unit/adapters/http.test.js"
+  ],
+  "source": "generated"
+ },
+ {
+  "id": "axios-dependency-3",
+  "repo": "axios",
+  "category": "dependency",
+  "query": "what calls `estimateDataURLBufferAllocation`",
+  "relevant": [
+   "lib/adapters/http.js",
+   "tests/unit/estimateDataURLDecodedBytes.test.js"
+  ],
+  "source": "generated"
+ },
+ {
+  "id": "axios-dependency-4",
+  "repo": "axios",
+  "category": "dependency",
+  "query": "what calls `getSession`",
+  "relevant": [
+   "lib/adapters/http.js",
+   "tests/unit/helpers/Http2Sessions.test.js"
+  ],
+  "source": "generated"
+ },
+ {
+  "id": "axios-dependency-5",
+  "repo": "axios",
+  "category": "dependency",
+  "query": "what calls `toArray`",
+  "relevant": [
+   "lib/helpers/toFormData.js",
+   "tests/unit/helpers/indexedFormFields.test.js",
+   "tests/unit/helpers/requestConsistency.test.js",
+   "tests/unit/utils/toArray.test.js"
+  ],
+  "source": "generated"
+ }
+]
