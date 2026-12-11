@@ -74,5 +74,10 @@ class Settings:
         self.storage_dir = Path(os.getenv('REPOMIND_STORAGE_DIR', str(BACKEND_DIR / 'storage')))
         self.facts_cache_dir = Path(os.getenv('REPOMIND_FACTS_CACHE_DIR', str(self.storage_dir / 'facts_cache')))
 
+        # Versioned source cache (see services/source_cache.py)
+        self.source_cache_dir = Path(os.getenv('REPOMIND_SOURCE_CACHE_DIR', str(self.storage_dir / 'source_cache')))
+        self.source_cache_max_bytes = _env_int('REPOMIND_SOURCE_CACHE_MAX_MB', 5000) * 1_000_000
+        self.source_cache_repo_max_bytes = _env_int('REPOMIND_SOURCE_CACHE_REPO_MAX_MB', 500) * 1_000_000
+
 
 settings = Settings()

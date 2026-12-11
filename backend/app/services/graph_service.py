@@ -1454,7 +1454,9 @@ class GraphService:
             r.test_files_analyzed    = $test_files_analyzed,
             r.docs_files_analyzed    = $docs_files_analyzed,
             r.failed_files           = $failed_files,
-            r.unsupported_json       = $unsupported_json
+            r.unsupported_json       = $unsupported_json,
+            r.commit_sha             = $commit_sha,
+            r.source_snapshot        = $source_snapshot
         RETURN r.id AS id
         """
         self._client.run_write_query(
@@ -1475,6 +1477,8 @@ class GraphService:
                 "readme_content": readme_content[:8000],
                 "manifest_files": manifest_files,
                 "manifest_json": json.dumps(parsed_output.get("manifest_content") or {})[:120000],
+                "commit_sha": parsed_output.get("commit_sha"),
+                "source_snapshot": parsed_output.get("source_snapshot"),
                 "source_files_found": coverage.get("sourceFilesFound"),
                 "files_analyzed": coverage.get("filesAnalyzed"),
                 "excluded_tests_docs": coverage.get("excludedTestsAndDocs"),

@@ -19,7 +19,7 @@ from app.services.parser_service import ParserService
 from app.graph.neo4j_client import Neo4jClient
 from app.services.graph_service import GraphService
 from app.services.repository_architect import RepositoryArchitectService
-from app.api.auth_routes import get_optional_user
+from app.api.auth_routes import get_current_user, get_optional_user
 from app.services import user_store
 from app.core.config import settings
 from app.core.rate_limit import analysis_rate_limiter
@@ -245,6 +245,17 @@ def analyze_repo(request: AnalyzeRepoRequest, http_request: Request, user: Optio
                     manifest_content[manifest_name] = text[:40000]
             except Exception:
                 pass
+
+        # Pin the analysis to its commit and keep a filtered copy of that source
+        from app.services.source_cache import default_cache, head_commit
+        commit_sha = head_commit(repo_path)
+        parsed_output["commit_sha"] = commit_sha
+        if commit_sha:
+            try:
+                snap = default_cache().store(repo_path, repo_url_str, commit_sha, analysis_id)
+                parsed_output["source_snapshot"] = snap["key"]
+            except Exception as exc:  # the cache helps search and the assistant; analysis still succeeds
+                logger.warning("[ANALYZE] source cache failed: %s", exc)
 
         parsed_output["readme_content"] = readme_content
         # Every manifest found during the scan (monorepos keep them in sub-folders)
@@ -625,6 +636,26 @@ def repository_summary_real(analysis_id: str) -> RepositorySummaryReal:
     finally:
         if client is not None:
             client.close()
+
+
+@router.delete('/analyses/{analysis_id}')
+def delete_analysis(analysis_id: str, user: dict = Depends(get_current_user)) -> Any:
+    """Delete an analysis and everything stored for it (graph, embeddings,
+    cached source, activity). Only the account that ran the analysis may delete it."""
+    if not user_store.owns_analysis(user['id'], analysis_id):
+        raise HTTPException(status_code=404, detail='Analysis not found in your repositories')
+    from app.services.analysis_cleanup import delete_analysis as _delete
+    client = None
+    try:
+        client = Neo4jClient()
+        if not client.test_connection():
+            raise HTTPException(status_code=503, detail='Graph database unavailable')
+        report = _delete(client, analysis_id)
+    finally:
+        if client is not None:
+            client.close()
+    user_store.remove_analysis(user['id'], analysis_id)
+    return {'deleted': True, **report}
 
 
 @router.get('/repositories/{analysis_id}/commits')

@@ -49,3 +49,5 @@ backend/.repomind/
 # Benchmark working copies and results
 benchmarks/.work/
 backend/venv311/
+backend/storage/source_cache/
+backend/storage/embedding_cache/

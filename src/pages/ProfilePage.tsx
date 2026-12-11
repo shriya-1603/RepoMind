@@ -9,6 +9,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { useRepo } from '../contexts/RepoContext';
 import { ApiError } from '../services/api';
 import * as authApi from '../services/authApi';
+import { deleteAnalysis } from '../services/repoApi';
 import type { ActivityItem, ProfileRepository, ProfileResponse } from '../services/authApi';
 
 // ── Helpers ────────────────────────────────────────────────────────────────
@@ -128,7 +129,11 @@ const ActivityCalendar: React.FC<{ calendar: Record<string, number> }> = ({ cale
 
 // ── Repository card ────────────────────────────────────────────────────────
 
-const RepoCard: React.FC<{ repo: ProfileRepository; onOpen?: (r: ProfileRepository) => void }> = ({ repo, onOpen }) => {
+const RepoCard: React.FC<{
+  repo: ProfileRepository;
+  onOpen?: (r: ProfileRepository) => void;
+  onDelete?: (r: ProfileRepository) => void;
+}> = ({ repo, onOpen, onDelete }) => {
   const isUrl = /^https?:\/\//.test(repo.url);
   return (
     <div className="glass-panel rounded-xl p-4 flex flex-col gap-3 hover:border-white/20 transition-colors">
@@ -143,8 +148,19 @@ const RepoCard: React.FC<{ repo: ProfileRepository; onOpen?: (r: ProfileReposito
             <span className="font-semibold text-[var(--accent-soft)] truncate">{repo.name}</span>
           )}
         </div>
-        <span className="text-[10px] uppercase tracking-wide rounded-full border border-white/15 px-2 py-0.5 text-[var(--muted)] flex-shrink-0">
-          {repo.repo_id && !repo.analysis_id ? 'Imported' : 'Analyzed'}
+        <span className="flex items-center gap-2 flex-shrink-0">
+          <span className="text-[10px] uppercase tracking-wide rounded-full border border-white/15 px-2 py-0.5 text-[var(--muted)]">
+            {repo.repo_id && !repo.analysis_id ? 'Imported' : 'Analyzed'}
+          </span>
+          {onDelete && repo.analysis_id && (
+            <button
+              onClick={() => onDelete(repo)}
+              className="text-[10px] text-[var(--muted)] hover:text-rose-300"
+              title="Delete this analysis and everything stored for it"
+            >
+              Remove
+            </button>
+          )}
         </span>
       </div>
       {isUrl ? (
@@ -249,7 +265,7 @@ const ProfilePage: React.FC = () => {
 
 const ProfileView: React.FC<{ username: string }> = ({ username }) => {
   const { user: me, setUser } = useAuth();
-  const { setActiveRepository } = useRepo();
+  const { setActiveRepository, clearActiveRepository, analysisId } = useRepo();
   const navigate = useNavigate();
   const fileInput = useRef<HTMLInputElement>(null);
 
@@ -301,6 +317,18 @@ const ProfileView: React.FC<{ username: string }> = ({ username }) => {
   const onRemoveAvatar = async () => {
     setAvatarBusy(true);
     try { onUserUpdated(await authApi.removeAvatar()); } finally { setAvatarBusy(false); }
+  };
+
+  const removeRepo = async (repo: ProfileRepository) => {
+    if (!repo.analysis_id) return;
+    if (!window.confirm(`Delete the analysis of ${repo.name}? Its graph, search index and cached source are removed. This can't be undone.`)) return;
+    try {
+      await deleteAnalysis(repo.analysis_id);
+      if (repo.analysis_id === analysisId) clearActiveRepository();
+      load();
+    } catch (err) {
+      window.alert(err instanceof Error ? err.message : 'Could not delete this analysis.');
+    }
   };
 
   const openRepo = (repo: ProfileRepository) => {
@@ -402,7 +430,7 @@ const ProfileView: React.FC<{ username: string }> = ({ username }) => {
           </h2>
           {profile.repositories.length ? (
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-3" data-testid="profile-repos">
-              {profile.repositories.map(r => <RepoCard key={r.id} repo={r} onOpen={isSelf ? openRepo : undefined} />)}
+              {profile.repositories.map(r => <RepoCard key={r.id} repo={r} onOpen={isSelf ? openRepo : undefined} onDelete={isSelf ? removeRepo : undefined} />)}
             </div>
           ) : (
             <div className="glass-panel rounded-xl p-6 text-sm text-[var(--muted)]">

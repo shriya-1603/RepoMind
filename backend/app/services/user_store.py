@@ -205,6 +205,24 @@ def record_repo(
         )
 
 
+def owns_analysis(user_id: int, analysis_id: str) -> bool:
+    with _conn() as c:
+        row = c.execute('SELECT 1 FROM user_repos WHERE user_id = ? AND analysis_id = ? LIMIT 1',
+                        (user_id, analysis_id)).fetchone()
+    return row is not None
+
+
+def remove_analysis(user_id: int, analysis_id: str) -> int:
+    """Remove an analysis from the user's repositories; returns rows removed."""
+    with _conn() as c:
+        cur = c.execute('DELETE FROM user_repos WHERE user_id = ? AND analysis_id = ?', (user_id, analysis_id))
+        removed = cur.rowcount
+        if removed:
+            c.execute('INSERT INTO activity (user_id, kind, message, ref, created_at) VALUES (?, ?, ?, ?, ?)',
+                      (user_id, 'deleted', 'Deleted an analysis', analysis_id, _now()))
+    return removed
+
+
 def list_repos(user_id: int) -> List[Dict[str, Any]]:
     """Latest entry per repository URL, newest first, with how many times it was analyzed."""
     with _conn() as c:

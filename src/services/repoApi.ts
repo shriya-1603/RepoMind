@@ -581,3 +581,8 @@ export const askOnboardingChat = (
     method: 'POST',
     body: JSON.stringify({ question, repoName, history }),
   });
+
+/** Delete an analysis you ran: graph, embeddings, cached source and activity. */
+export const deleteAnalysis = (analysisId: string) =>
+  apiFetch<{ deleted: boolean; nodes_deleted: number; snapshot_deleted?: boolean }>(
+    `/analyses/${encodeURIComponent(analysisId)}`, { method: 'DELETE' });
