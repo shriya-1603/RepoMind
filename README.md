@@ -246,8 +246,8 @@ benchmarks/                           # Accuracy evaluators and ground truth (se
 1. Configure a Python virtual environment and install dependencies:
    ```bash
    cd backend
-   python3 -m venv venv
-   source venv/bin/activate
+   python3.11 -m venv venv311      # Python 3.10+ required (3.11 recommended)
+   source venv311/bin/activate
    pip install -r requirements.txt
    ```
 2. Start Neo4j (and optionally Redis) and point the backend at it:

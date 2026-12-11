@@ -48,3 +48,4 @@ backend/.repomind/
 
 # Benchmark working copies and results
 benchmarks/.work/
+backend/venv311/

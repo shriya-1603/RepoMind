@@ -2,8 +2,11 @@ fastapi
 uvicorn[standard]
 pydantic
 redis
-tree-sitter
-tree-sitter-python
+tree-sitter==0.23.2
+tree-sitter-python==0.23.6
+tree-sitter-javascript==0.23.1
+tree-sitter-typescript==0.23.2
+tree-sitter-java==0.23.5
 neo4j
 bcrypt==4.2.1
 PyJWT==2.10.1
@@ -17,3 +20,8 @@ tree-sitter-kotlin==1.1.0
 tree-sitter-c==0.23.4
 tree-sitter-cpp==0.23.4
 anthropic==0.125.0
+# Semantic search (local embedding + reranking models); search falls back to keyword-only without them
+torch==2.15.0
+transformers==5.27.1
+sentence-transformers==6.3.0
+numpy==2.4.6
