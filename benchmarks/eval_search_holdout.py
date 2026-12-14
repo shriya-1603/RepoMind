@@ -42,7 +42,7 @@ tot = h3 = h1 = 0
 for k, qs in Q.items():
     a = b = 0
     for q, ok in qs:
-        d = json.load(urllib.request.urlopen(f'{API}/semantic-search-real/{IDS[k]}?top_k=10&query=' + urllib.parse.quote(q), timeout=60))
+        d = json.load(urllib.request.urlopen(f'{API}/semantic-search-real/{IDS[k]}?top_k=10&' + (f"mode={__import__('os').environ['REPOMIND_SEARCH_MODE_EVAL']}&" if __import__('os').environ.get('REPOMIND_SEARCH_MODE_EVAL') else '') + 'query=' + urllib.parse.quote(q), timeout=60))
         top = [r.get('filePath') or '' for r in d['results'][:3]]
         good = [any(o in fp for o in ok) for fp in top]
         a += any(good); b += good[:1] == [True]

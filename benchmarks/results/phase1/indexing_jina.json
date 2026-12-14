@@ -1,0 +1,58 @@
+{
+ "flask": {
+  "state": "ready",
+  "units": 1608,
+  "embedded": 1608,
+  "reused": 0,
+  "seconds": {
+   "load_units": 0.5,
+   "embed": 89.3,
+   "store": 9.9,
+   "total": 99.7
+  },
+  "units_per_s": 18.0,
+  "peak_rss_mb": 1313
+ },
+ "express": {
+  "state": "ready",
+  "units": 482,
+  "embedded": 482,
+  "reused": 0,
+  "seconds": {
+   "load_units": 0.2,
+   "embed": 29.6,
+   "store": 2.6,
+   "total": 32.3
+  },
+  "units_per_s": 16.3,
+  "peak_rss_mb": 1313
+ },
+ "zustand": {
+  "state": "ready",
+  "units": 611,
+  "embedded": 611,
+  "reused": 0,
+  "seconds": {
+   "load_units": 0.1,
+   "embed": 22.9,
+   "store": 4.2,
+   "total": 27.2
+  },
+  "units_per_s": 26.7,
+  "peak_rss_mb": 1313
+ },
+ "gson": {
+  "state": "ready",
+  "units": 4685,
+  "embedded": 4685,
+  "reused": 0,
+  "seconds": {
+   "load_units": 1.5,
+   "embed": 301.2,
+   "store": 36.7,
+   "total": 339.4
+  },
+  "units_per_s": 15.6,
+  "peak_rss_mb": 1313
+ }
+}

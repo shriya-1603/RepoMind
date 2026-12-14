@@ -8,7 +8,7 @@ API = __import__('os').environ.get('REPOMIND_API', 'http://localhost:8000')
 TOKEN = os.environ.get('REPOMIND_TOKEN', '')
 REPOS = {'flask': 'pallets/flask', 'express': 'expressjs/express', 'zustand': 'pmndrs/zustand', 'gson': 'google/gson',
          # held-out repos, only used by eval_search_holdout.py
-         'requests': 'psf/requests', 'axios': 'axios/axios'}
+         'requests': 'psf/requests', 'axios': 'axios/axios', 'click': 'pallets/click', 'javapoet': 'square/javapoet'}
 only = sys.argv[1:] or list(REPOS)
 
 

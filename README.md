@@ -2,7 +2,7 @@
 
 **Understanding a large, unfamiliar codebase is one of the biggest challenges for software engineers. Paste a GitHub URL and RepoMind turns the repository into an interactive dependency graph, an architecture overview, impact analysis ("what breaks if I change this?"), code search and a commit history — every number computed from the code and the git history, and measured against independent ground truth (see [Measured accuracy](#-measured-accuracy)).**
 
-RepoMind parses source code with tree-sitter (Python, JavaScript/TypeScript, Java, plus Go, Rust, C#, Ruby, PHP, Kotlin and C/C++), resolves imports and calls into a Neo4j graph, and runs a dependency-sorted pipeline of generators that turn graph facts into the dashboard. The one AI feature, the onboarding chat, uses Claude to answer questions from code that RepoMind retrieves, and cites the files it used.
+RepoMind parses source code with tree-sitter (Python, JavaScript/TypeScript, Java, plus Go, Rust, C#, Ruby, PHP, Kotlin and C/C++), resolves imports and calls into a Neo4j graph, and runs a dependency-sorted pipeline of generators that turn graph facts into the dashboard. Code search adds a small embedding model that runs locally (no API calls), and the onboarding chat uses Claude to answer questions from code that RepoMind retrieves, citing the files it used.
 
 ---
 
@@ -36,7 +36,7 @@ alt="Landing Page Preview" width="100%"/>
 
 * **System Explorer** — a zoomable map of the whole repository: folders → files → classes and functions, with real import and call links between them.
 * **Impact Analysis** — pick a function, class or file and see its direct and indirect callers (up to 3 hops), importers, subclasses, the source files to review and the tests to run.
-* **Code Search** — describe what you are looking for ("how is the session cookie signed?") and get the matching functions and files, ranked with BM25 over identifier words, paths, doc comments and code.
+* **Code Search** — describe what you are looking for ("how is the session cookie signed?") and get the matching functions and files. Keyword ranking (BM25 over identifier words, paths, doc comments and code) is fused with local code embeddings (Qwen3-Embedding, on your machine), and "what calls X?" questions are answered from the call graph.
 * **Dashboard** — project purpose and domain (from the README and manifests), entry point and call path, reading order, most depended-on files, change hotspots, import cycles and a health score whose every deduction is listed.
 * **Commit History** — every commit in `git log` order with per-file changes for recent commits (merges diffed against their first parent), contributors, and links to the diff and to Impact Analysis.
 * **Onboarding** — a guided "start here" path, plus **Ask RepoMind**: questions answered by Claude from the retrieved code, with file citations (needs an Anthropic API key).
@@ -52,11 +52,13 @@ Measured on pallets/flask (Python), expressjs/express (JavaScript), pmndrs/zusta
 | :--- | :--- | :--- |
 | Import graph | Python file→file import links vs. Python's `ast` (flask, requests, click) | **100% precision, 100% recall** (flask was 89.7% / 98.3% before the Python 3 import fixes) |
 | Impact Analysis | Direct callers of 37 functions vs. a tree-sitter call graph | **94% recall, 100% precision**; affected files: **100% precision, 88% recall** |
-| Code Search | Right file in the top 3 for 100 realistic questions | **91% top-3, 80% top-1** |
-| Code Search (held out) | 30 questions on psf/requests and axios, never used for tuning | **87% top-3, 70% top-1** |
+| Code Search | Right file in the top 3, 168 questions in 4 categories (exact symbol, conceptual, "what calls X", cross-file) | **96.4%** (keyword-only: 88.1%); MRR 0.90 |
+| Code Search (held out) | 60 questions on click, javapoet and axios, frozen before any experiment and never used for tuning | **98.3%** (keyword-only: 78.3%) |
 | Commit History | All 15,443 commits of the 4 repos vs. `git log` | **100%** exact order, author, date and message; newest 100 per repo: exact files and line counts |
 
 Static analysis has limits: calls made through values whose type is only known at runtime (callbacks, dynamic properties, reflection) are not traced, so Impact Analysis labels its results "at least these callers" for dynamic languages.
+
+How the semantic layer was chosen (vector-only, fusion, reranker, graph expansion, router; two embedding models) is in [benchmarks/results/phase1.md](benchmarks/results/phase1.md).
 
 **Speed** (MacBook, local Neo4j): flask analyses in ~6 s, gson in ~14 s; a 9,415-file TypeScript repository (morluto/rea) in ~99 s (clone 24 s, parse 33 s, graph write 41 s), after which its dashboard loads in under 6 s.
 
@@ -257,8 +259,9 @@ benchmarks/                           # Accuracy evaluators and ground truth (se
    export NEO4J_USER="neo4j"
    export NEO4J_PASSWORD="password"
    ```
-3. Optional, for the **Ask RepoMind** onboarding chat: copy `backend/.env.example` to `backend/.env` and set `ANTHROPIC_API_KEY`. Everything else works without it.
-4. Run the FastAPI development server:
+3. The first analysis downloads the local embedding model (~1.2 GB, into `backend/storage/hf_cache`) and builds the semantic index in the background; search uses keywords until it is ready. Set `REPOMIND_SEMANTIC_INDEX=0` to skip it.
+4. Optional, for the **Ask RepoMind** onboarding chat: copy `backend/.env.example` to `backend/.env` and set `ANTHROPIC_API_KEY`. Everything else works without it.
+5. Run the FastAPI development server:
    ```bash
    uvicorn app.main:app --reload --port 8000
    ```
