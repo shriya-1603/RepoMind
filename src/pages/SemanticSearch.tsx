@@ -5,7 +5,8 @@ import {
   Bot, User, Loader2, BookOpen, GitBranch,
 } from 'lucide-react';
 import { useRepo } from '../contexts/RepoContext';
-import { getSemanticSearchReal } from '../services/repoApi';
+import { getSemanticIndexStatus, getSemanticSearchReal } from '../services/repoApi';
+import type { SemanticIndexStatus } from '../services/repoApi';
 import type { SemanticSearchResult } from '../services/repoApi';
 import { trackSearch } from '../services/observability';
 
@@ -226,6 +227,25 @@ const SemanticSearch: React.FC = () => {
 
   const [searchError, setSearchError] = useState<string | null>(null);
   const [indexedCount, setIndexedCount] = useState<number | null>(null);
+  const [indexStatus, setIndexStatus] = useState<SemanticIndexStatus | null>(null);
+
+  // Semantic (embedding) index: built in the background after analysis; keyword search works meanwhile
+  useEffect(() => {
+    if (!analysisId) return;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const poll = () => {
+      getSemanticIndexStatus(analysisId)
+        .then(s => {
+          if (cancelled) return;
+          setIndexStatus(s);
+          if (s.state === 'building') timer = setTimeout(poll, 4000);
+        })
+        .catch(() => { if (!cancelled) setIndexStatus(null); });
+    };
+    poll();
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [analysisId]);
   const isLoading = isSearching;
 
   const handleSearch = async (q: string) => {
@@ -335,12 +355,24 @@ const SemanticSearch: React.FC = () => {
               <p className="text-xs text-slate-500">Describe what you are looking for in {activeRepoLabel}</p>
             </div>
           </div>
-          {indexedCount !== null && (
-            <div className="flex items-center gap-2">
-              <div className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-              <span className="text-[10px] font-mono text-slate-500 uppercase tracking-widest font-bold">{indexedCount.toLocaleString()} definitions indexed</span>
-            </div>
-          )}
+          <div className="flex flex-col items-end gap-0.5">
+            {indexedCount !== null && (
+              <div className="flex items-center gap-2">
+                <div className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                <span className="text-[10px] font-mono text-slate-500 uppercase tracking-widest font-bold">{indexedCount.toLocaleString()} definitions indexed</span>
+              </div>
+            )}
+            {indexStatus?.state === 'building' && (
+              <span className="text-[10px] text-amber-300/80" title="Until it finishes, search matches words only">
+                Building semantic index{indexStatus.total ? ` (${indexStatus.done ?? 0} of ${indexStatus.total})` : ''}…
+              </span>
+            )}
+            {indexStatus?.state === 'none' && (
+              <span className="text-[10px] text-slate-600" title="Semantic search needs the local embedding model; search matches words only">
+                Keyword search only
+              </span>
+            )}
+          </div>
         </div>
 
         {/* Suggested Queries or initial page state */}

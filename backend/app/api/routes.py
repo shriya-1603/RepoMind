@@ -304,6 +304,9 @@ def analyze_repo(request: AnalyzeRepoRequest, http_request: Request, user: Optio
     logger.info(f"[ANALYZE] stage=complete analysis_id={analysis_id}")
     print(f"[ANALYZE] stage=complete analysis_id={analysis_id}")
 
+    if settings.semantic_index_enabled:
+        _index_in_background(analysis_id)
+
     metrics = AnalysisMetrics(
         cloneTimeMs=clone_duration,
         parseTimeMs=parse_duration,
@@ -482,6 +485,8 @@ def semantic_search_real(
     analysis_id: str,
     query: str = Query(..., min_length=1),
     top_k: int = Query(10, ge=1, le=50),
+    mode: Optional[str] = Query(None, description="A | B | C | D | E | auto (default: REPOMIND_SEARCH_MODE)"),
+    model: Optional[str] = Query(None, description="embedding model key (experiments)"),
 ):
     """Search the analysed repository's functions, classes and files.
 
@@ -534,13 +539,14 @@ def semantic_search_real(
         }
 
     try:
-        from app.services.code_search_service import CodeSearchService
+        from app.services.hybrid_retriever import MODES, HybridRetriever
         client = Neo4jClient()
         if not client.test_connection():
             raise RuntimeError('Neo4j unreachable')
-
-        svc = CodeSearchService(client)
-        result = svc.search(analysis_id, query_clean, top_k=top_k)
+        mode = (mode or settings.search_mode)
+        if mode not in MODES:
+            raise HTTPException(status_code=400, detail=f'mode must be one of {", ".join(MODES)}')
+        result = HybridRetriever(client).search(analysis_id, query_clean, top_k=top_k, mode=mode, model=model)
         client.close()
 
         logger.info(
@@ -550,9 +556,44 @@ def semantic_search_real(
         )
         return {**result, 'source': 'neo4j'}
 
+    except HTTPException:
+        raise
     except Exception as exc:
-        logger.warning('[semantic-search-real] neo4j search failed: %s', exc)
-        raise HTTPException(status_code=503, detail='Graph database unavailable')
+        logger.warning('[semantic-search-real] search failed: %s', exc)
+        raise HTTPException(status_code=503, detail='Search unavailable')
+
+
+def _index_in_background(analysis_id: str, model: Optional[str] = None) -> None:
+    import threading
+
+    def work():
+        client = Neo4jClient()
+        try:
+            from app.services import embedding_service
+            embedding_service.index_analysis(client, analysis_id, model)
+        except Exception as exc:
+            logger.warning('[semantic-index] %s failed: %s', analysis_id, exc)
+        finally:
+            client.close()
+    threading.Thread(target=work, name=f'semantic-index-{analysis_id}', daemon=True).start()
+
+
+@router.post('/semantic-index/{analysis_id}')
+def build_semantic_index(analysis_id: str, model: Optional[str] = None) -> Any:
+    """(Re)build the local embedding index of an analysis in the background."""
+    _index_in_background(analysis_id, model)
+    return {'started': True}
+
+
+@router.get('/semantic-index/{analysis_id}')
+def semantic_index_status(analysis_id: str, model: Optional[str] = None) -> Any:
+    """{state: building | ready | none, done, total}"""
+    from app.services import embedding_service
+    client = Neo4jClient()
+    try:
+        return embedding_service.index_status(analysis_id, model or embedding_service.default_model(), client)
+    finally:
+        client.close()
 
 
 @router.post('/onboarding-chat/{analysis_id}')

@@ -156,6 +156,7 @@ export interface SemanticSearchResponse {
   results: SemanticSearchResult[];
   latency_ms?: number;
   indexed?: number;
+  route?: string;
   error?: string | null;
 }
 
@@ -586,3 +587,8 @@ export const askOnboardingChat = (
 export const deleteAnalysis = (analysisId: string) =>
   apiFetch<{ deleted: boolean; nodes_deleted: number; snapshot_deleted?: boolean }>(
     `/analyses/${encodeURIComponent(analysisId)}`, { method: 'DELETE' });
+
+export interface SemanticIndexStatus { state: 'building' | 'ready' | 'none' | string; done?: number; total?: number; units?: number }
+
+export const getSemanticIndexStatus = (analysisId: string) =>
+  apiFetch<SemanticIndexStatus>(`/semantic-index/${analysisId}`);

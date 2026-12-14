@@ -79,5 +79,10 @@ class Settings:
         self.source_cache_max_bytes = _env_int('REPOMIND_SOURCE_CACHE_MAX_MB', 5000) * 1_000_000
         self.source_cache_repo_max_bytes = _env_int('REPOMIND_SOURCE_CACHE_REPO_MAX_MB', 500) * 1_000_000
 
+        # Local embedding / reranking models (downloaded once into storage/hf_cache)
+        os.environ.setdefault('HF_HOME', str(self.storage_dir / 'hf_cache'))
+        self.semantic_index_enabled = _env_bool('REPOMIND_SEMANTIC_INDEX', True)
+        self.search_mode = os.getenv('REPOMIND_SEARCH_MODE', 'auto')  # chosen by the Phase 1 experiments
+
 
 settings = Settings()

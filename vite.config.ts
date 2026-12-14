@@ -44,6 +44,7 @@ export default defineConfig({
       '/graph-real': backend,
       '/impact-analysis-real': backend,
       '/impact-targets': backend,
+      '/semantic-index': backend,
       '/semantic-search-real': backend,
       '/repository-activity': backend,
       '/onboarding-chat': backend,
