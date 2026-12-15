@@ -4,6 +4,13 @@
 
 RepoMind parses source code with tree-sitter (Python, JavaScript/TypeScript, Java, plus Go, Rust, C#, Ruby, PHP, Kotlin and C/C++), resolves imports and calls into a Neo4j graph, and runs a dependency-sorted pipeline of generators that turn graph facts into the dashboard. Code search adds a small embedding model that runs locally (no API calls), and the onboarding chat uses Claude to answer questions from code that RepoMind retrieves, citing the files it used.
 
+### 🚀 Recent highlights
+
+* **Code Search: 78% → 98% top-3** on 60 held-out questions that were frozen before any tuning (keyword-only baseline vs. the hybrid keyword + local-embedding search with a query router).
+* **"What calls X?" questions: 54% → 96% top-3**, by answering them straight from the call graph instead of from text matching.
+* **System Explorer fixes** — a whole-repository folder map, exact file → symbol links (no more name-based guessing), "+N more" instead of hard caps, tests and config hidden by default, and the current view kept in the URL so Back/Forward and shared links work.
+* **Sign up / log in** — email + password accounts; each account keeps its analysed repositories and active repo across devices.
+
 ---
 
 ## 🖥️ Screen Previews
@@ -34,13 +41,13 @@ alt="Landing Page Preview" width="100%"/>
 
 ## ✨ Features
 
-* **System Explorer** — a zoomable map of the whole repository: folders → files → classes and functions, with real import and call links between them.
+* **System Explorer** — a zoomable map of the whole repository: folders → files → classes and functions, with real import and call links between them. Folders are laid out from the code that uses them to the code they share, tests and tool config can be shown or hidden, and the view you are on is saved in the URL.
 * **Impact Analysis** — pick a function, class or file and see its direct and indirect callers (up to 3 hops), importers, subclasses, the source files to review and the tests to run.
 * **Code Search** — describe what you are looking for ("how is the session cookie signed?") and get the matching functions and files. Keyword ranking (BM25 over identifier words, paths, doc comments and code) is fused with local code embeddings (Qwen3-Embedding, on your machine), and "what calls X?" questions are answered from the call graph.
 * **Dashboard** — project purpose and domain (from the README and manifests), entry point and call path, reading order, most depended-on files, change hotspots, import cycles and a health score whose every deduction is listed.
 * **Commit History** — every commit in `git log` order with per-file changes for recent commits (merges diffed against their first parent), contributors, and links to the diff and to Impact Analysis.
 * **Onboarding** — a guided "start here" path, plus **Ask RepoMind**: questions answered by Claude from the retrieved code, with file citations (needs an Anthropic API key).
-* **Accounts** — sign up / log in; each account keeps its analysed repositories.
+* **Accounts** — sign up / log in with email and password (bcrypt-hashed, JWT sessions); each account keeps its analysed repositories and its active repository, and a short guided tour runs on first login. The app also works signed out as a guest.
 
 ---
 
@@ -52,7 +59,7 @@ Measured on pallets/flask (Python), expressjs/express (JavaScript), pmndrs/zusta
 | :--- | :--- | :--- |
 | Import graph | Python file→file import links vs. Python's `ast` (flask, requests, click) | **100% precision, 100% recall** (flask was 89.7% / 98.3% before the Python 3 import fixes) |
 | Impact Analysis | Direct callers of 37 functions vs. a tree-sitter call graph | **94% recall, 100% precision**; affected files: **100% precision, 88% recall** |
-| Code Search | Right file in the top 3, 168 questions in 4 categories (exact symbol, conceptual, "what calls X", cross-file) | **96.4%** (keyword-only: 88.1%); MRR 0.90 |
+| Code Search | Right file in the top 3, 168 questions in 4 categories (exact symbol, conceptual, "what calls X", cross-file) | **96.4%** (keyword-only: 88.1%); MRR 0.90; "what calls X": **95.8%** (keyword-only: 54.2%) |
 | Code Search (held out) | 60 questions on click, javapoet and axios, frozen before any experiment and never used for tuning | **98.3%** (keyword-only: 78.3%) |
 | Commit History | All 15,443 commits of the 4 repos vs. `git log` | **100%** exact order, author, date and message; newest 100 per repo: exact files and line counts |
 
@@ -180,7 +187,9 @@ flowchart TD
 backend/
 ├── app/
 │   ├── api/
-│   │   └── routes.py                 # REST Endpoints mapping web clients to controllers
+│   │   ├── routes.py                 # REST Endpoints mapping web clients to controllers
+│   │   └── auth_routes.py            # Sign up, log in, profile and per-account repositories
+│   ├── core/                         # Config, password hashing + JWT, rate limiting, URL policy
 │   ├── models/
 │   │   └── schemas.py                # Pydantic Schemas validating requests/responses
 │   ├── parsers/                      # tree-sitter parsers (Python, JS/TS, Java, + multi_lang_parser)
@@ -190,6 +199,12 @@ backend/
 │   │   ├── graph_service.py          # Writes files, symbols, import/call edges and commits to Neo4j
 │   │   ├── impact_service.py         # Impact Analysis: callers, importers, subclasses with hop counts
 │   │   ├── code_search_service.py    # Code Search: BM25F index over names, paths, docs and code
+│   │   ├── embedding_service.py      # Local code embeddings (Qwen3-Embedding-0.6B) and the vector index
+│   │   ├── hybrid_retriever.py       # Rank fusion of keyword + vector results and the query router
+│   │   ├── reranker_service.py       # Optional cross-encoder reranker (off by default)
+│   │   ├── source_cache.py           # Commit-pinned copy of each analysed repository's source
+│   │   ├── analysis_cleanup.py       # Deletes an analysis and everything stored for it
+│   │   ├── user_store.py             # SQLite store for accounts and their repositories
 │   │   ├── onboarding_chat_service.py # "Ask RepoMind": retrieval + Claude, with citations
 │   │   ├── git_history_service.py    # Commits and per-file changes from git
 │   │   ├── repository_architect.py   # Dashboard summary orchestrator
@@ -220,7 +235,9 @@ backend/
 │   └── main.py                       # FastAPI application entry point
 │   └── graph/
 │       └── neo4j_client.py           # Database connection and Cypher transactions
+├── tests/                            # pytest suite (search, impact, imports, git history, URL policy and rate limits…)
 └── requirements.txt
+src/                                  # React + TypeScript frontend (Vite, Tailwind, React Flow)
 benchmarks/                           # Accuracy evaluators and ground truth (see benchmarks/README.md)
 ```
 
